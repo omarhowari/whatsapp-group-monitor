@@ -1,0 +1,14 @@
+node_modules/
+data/
+auth/
+reports/
+.demo/
+.smoke/
+release/
+release-tmp/
+android/build/
+.env
+*.db
+*.db-journal
+*.db-wal
+*.db-shm

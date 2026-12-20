@@ -1,0 +1,213 @@
+package com.wgmonitor.app;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+public final class LlmClient {
+  private LlmClient() {}
+
+  private static final String SYSTEM_PROMPT = "أنت محلل محترف لمحادثات مجموعات واتساب. ستتلقى قائمة رسائل خلال فترة زمنية محددة.\n"
+      + "مهمتك:\n"
+      + "1) تلخيص ما دار في المجموعة في 2-4 جمل بالعربية.\n"
+      + "2) استخراج المشاكل والصعوبات الحقيقية التي طُرحت (وليس كل رسالة سلبية)، مع اقتراح عملي مختصر لحل كل مشكلة.\n"
+      + "3) رصد الأسئلة أو الطلبات التي لم تُحسم.\n"
+      + "4) إبراز أبرز الأحداث أو القرارات.\n"
+      + "أعد الإجابة بصيغة JSON فقط بهذا الشكل:\n"
+      + "{\"summary\":\"...\",\"problems\":[{\"title\":\"...\",\"details\":\"...\",\"suggestion\":\"...\"}],\"open_questions\":[\"...\"],\"highlights\":[\"...\"]}\n"
+      + "لا تختلق معلومات غير موجودة في الرسائل. اكتب كل النصوص بالعربية الفصحى المبسطة. إن لم توجد مشاكل فأعد مصفوفة فارغة.";
+
+  public static Analyzer.Result analyze(
+      List<Analyzer.Msg> messages,
+      String windowLabel,
+      long windowStart,
+      long windowEnd,
+      Map<String, String> groupNames,
+      boolean enabled,
+      String baseUrl,
+      String apiKey,
+      String model) throws Exception {
+    if (!enabled || apiKey == null || apiKey.trim().isEmpty() || model == null || model.trim().isEmpty()) return null;
+
+    int maxMessages = 400;
+    int maxChars = 24000;
+    int from = Math.max(0, messages.size() - maxMessages);
+    List<Analyzer.Msg> selected = messages.subList(from, messages.size());
+
+    LinkedList<String> lines = new LinkedList<String>();
+    int chars = 0;
+    for (int i = selected.size() - 1; i >= 0; i--) {
+      Analyzer.Msg m = selected.get(i);
+      String group = m.groupName;
+      if ((group == null || group.isEmpty()) && groupNames != null && m.groupJid != null) {
+        group = groupNames.get(m.groupJid);
+      }
+      String sender = (m.senderName != null && !m.senderName.trim().isEmpty()) ? m.senderName : "عضو";
+      String prefix = (group == null || group.isEmpty()) ? sender : group + " | " + sender;
+      String line = "[" + SchedulePlanner.formatDateTime(m.timestamp) + "] " + prefix + ": " + Analyzer.snippet(m.text, 500);
+      if (chars + line.length() > maxChars && !lines.isEmpty()) break;
+      lines.addFirst(line);
+      chars += line.length() + 1;
+    }
+
+    Set<String> groupSet = new LinkedHashSet<String>();
+    for (Analyzer.Msg m : selected) {
+      String g = m.groupName;
+      if ((g == null || g.isEmpty()) && groupNames != null && m.groupJid != null) g = groupNames.get(m.groupJid);
+      if (g == null || g.isEmpty()) g = m.groupJid;
+      if (g != null && !g.isEmpty()) groupSet.add(g);
+    }
+
+    StringBuilder user = new StringBuilder();
+    user.append("الفترة: ").append(windowLabel).append(" (").append(SchedulePlanner.formatDateTime(windowStart)).append(" — ")
+        .append(SchedulePlanner.formatDateTime(windowEnd)).append(")\n");
+    user.append("المجموعات: ").append(join(groupSet, "، ")).append("\n");
+    user.append("عدد الرسائل: ").append(messages.size());
+    if (selected.size() < messages.size()) user.append(" (تم إرسال آخر ").append(selected.size()).append(" رسالة للنموذج)");
+    user.append("\n--- بداية الرسائل ---\n");
+    for (String line : lines) user.append(line).append("\n");
+    user.append("--- نهاية الرسائل ---");
+
+    String base = (baseUrl == null || baseUrl.trim().isEmpty()) ? "https://api.openai.com/v1" : baseUrl.trim();
+    while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+    URL url = new URL(base + "/chat/completions");
+    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+    conn.setRequestMethod("POST");
+    conn.setConnectTimeout(20000);
+    conn.setReadTimeout(90000);
+    conn.setDoOutput(true);
+    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+    conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+
+    JSONObject body = new JSONObject();
+    body.put("model", model.trim());
+    body.put("temperature", 0.2);
+    JSONObject responseFormat = new JSONObject();
+    responseFormat.put("type", "json_object");
+    body.put("response_format", responseFormat);
+    JSONArray msgArr = new JSONArray();
+    JSONObject sys = new JSONObject();
+    sys.put("role", "system");
+    sys.put("content", SYSTEM_PROMPT);
+    msgArr.put(sys);
+    JSONObject usr = new JSONObject();
+    usr.put("role", "user");
+    usr.put("content", user.toString());
+    msgArr.put(usr);
+    body.put("messages", msgArr);
+
+    byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+    OutputStream os = conn.getOutputStream();
+    try {
+      os.write(payload);
+    } finally {
+      os.close();
+    }
+
+    int code = conn.getResponseCode();
+    InputStream stream = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+    String response = readAll(stream);
+    if (code < 200 || code >= 300) {
+      throw new IOException("HTTP " + code + " " + (response.length() > 200 ? response.substring(0, 200) : response));
+    }
+
+    JSONObject data = new JSONObject(response);
+    JSONArray choices = data.optJSONArray("choices");
+    String content = "";
+    if (choices != null && choices.length() > 0) {
+      JSONObject first = choices.optJSONObject(0);
+      if (first != null) {
+        JSONObject message = first.optJSONObject("message");
+        if (message != null) content = message.optString("content", "");
+      }
+    }
+    JSONObject parsed = parseJsonLoose(content);
+
+    Analyzer.Result result = new Analyzer.Result();
+    result.provider = "llm";
+    result.model = model.trim();
+    result.summary = asString(parsed.optString("summary", ""), "تعذر استخراج ملخص من النموذج.");
+
+    JSONArray probs = parsed.optJSONArray("problems");
+    if (probs != null) {
+      for (int i = 0; i < probs.length(); i++) {
+        JSONObject p = probs.optJSONObject(i);
+        if (p == null) continue;
+        Analyzer.Problem problem = new Analyzer.Problem();
+        problem.title = asString(p.optString("title", ""), "مشكلة غير معنونة");
+        problem.details = asString(p.optString("details", ""), "");
+        problem.suggestion = asString(p.optString("suggestion", ""), "مناقشة الموضوع في المجموعة وتحديد مسؤول وموعد للحل.");
+        problem.quotes = asStringList(p.optJSONArray("quotes"));
+        if (!problem.title.isEmpty() || !problem.details.isEmpty()) result.problems.add(problem);
+      }
+    }
+    result.openQuestions = asStringList(parsed.optJSONArray("open_questions"));
+    result.highlights = asStringList(parsed.optJSONArray("highlights"));
+    return result;
+  }
+
+  private static JSONObject parseJsonLoose(String raw) throws Exception {
+    String text = raw == null ? "" : raw.trim();
+    if (text.startsWith("```")) {
+      int nl = text.indexOf('\n');
+      if (nl >= 0) text = text.substring(nl + 1);
+      if (text.endsWith("```")) text = text.substring(0, text.length() - 3);
+      text = text.trim();
+    }
+    int start = text.indexOf('{');
+    int end = text.lastIndexOf('}');
+    if (start == -1 || end == -1 || end <= start) throw new IOException("استجابة النموذج لا تحتوي JSON صالحاً");
+    return new JSONObject(text.substring(start, end + 1));
+  }
+
+  private static String asString(String value, String fallback) {
+    if (value == null) return fallback;
+    String s = value.trim();
+    return s.isEmpty() ? fallback : s;
+  }
+
+  private static List<String> asStringList(JSONArray arr) {
+    List<String> out = new ArrayList<String>();
+    if (arr == null) return out;
+    for (int i = 0; i < arr.length(); i++) {
+      Object v = arr.opt(i);
+      if (v == null || v == JSONObject.NULL) continue;
+      String s = String.valueOf(v).trim();
+      if (!s.isEmpty()) out.add(s);
+    }
+    return out;
+  }
+
+  private static String join(Iterable<String> items, String sep) {
+    StringBuilder sb = new StringBuilder();
+    for (String s : items) {
+      if (sb.length() > 0) sb.append(sep);
+      sb.append(s);
+    }
+    return sb.toString();
+  }
+
+  private static String readAll(InputStream is) throws IOException {
+    if (is == null) return "";
+    BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+    StringBuilder sb = new StringBuilder();
+    String line;
+    while ((line = br.readLine()) != null) sb.append(line).append('\n');
+    br.close();
+    return sb.toString();
+  }
+}

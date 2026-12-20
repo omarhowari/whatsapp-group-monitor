@@ -1,0 +1,38 @@
+{
+  "name": "whatsapp-group-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "مراقب مجموعات واتساب: يحفظ الرسائل، يحلل المشاكل، ويولّد تقارير دورية بالعربية",
+  "type": "module",
+  "main": "desktop/main.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/omarhowari/whatsapp-group-monitor.git"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "report": "node src/index.js report daily",
+    "groups": "node src/index.js groups",
+    "demo": "node scripts/demo-seed.js",
+    "test": "node scripts/smoke-test.js",
+    "desktop": "electron .",
+    "desktop:smoke": "electron . --smoke",
+    "desktop:package": "node desktop/scripts/package.js",
+    "android:build": "node scripts/android-build.js",
+    "android:test": "node scripts/android-test.js",
+    "release:github": "node scripts/github-release.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.2.4",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4",
+    "qrcode-terminal": "^0.12.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2"
+  }
+}

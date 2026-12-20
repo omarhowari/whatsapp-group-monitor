@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'" />
+  <title>مراقب مجموعات واتساب</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <img src="../assets/icon.png" alt="" class="brand-logo" />
+      <div>
+        <h1>مراقب مجموعات واتساب</h1>
+        <p class="subtitle">يتابع مجموعاتك، يحلّل المشاكل، ويقدّم تقارير دورية واقتراحات حلول</p>
+      </div>
+    </div>
+    <div class="header-side">
+      <span id="conn-status" class="pill pill-wait">جارٍ البدء…</span>
+      <button id="btn-refresh" class="btn btn-ghost" title="تحديث البيانات">تحديث</button>
+    </div>
+  </header>
+
+  <nav class="tabs" aria-label="التنقل الرئيسي">
+    <button class="tab active" data-tab="home">الرئيسية</button>
+    <button class="tab" data-tab="groups">المجموعات</button>
+    <button class="tab" data-tab="reports">التقارير</button>
+    <button class="tab" data-tab="settings">الإعدادات</button>
+  </nav>
+
+  <main>
+    <div id="update-banner" class="update-banner" hidden>
+      <div class="update-text">
+        <strong id="update-title">يتوفر تحديث جديد</strong>
+        <span id="update-sub" class="update-sub"></span>
+      </div>
+      <div class="row-gap">
+        <button id="btn-download-update" class="btn btn-light">تحميل التحديث</button>
+        <button id="btn-dismiss-update" class="btn btn-banner-ghost">لاحقاً</button>
+      </div>
+    </div>
+
+    <!-- الرئيسية -->
+    <section id="view-home" class="view active">
+      <div class="grid-2">
+        <article class="card conn-card">
+          <h2>حالة الاتصال بواتساب</h2>
+          <div id="qr-box" class="qr-box" hidden>
+            <p class="qr-hint">من الهاتف: <strong>واتساب ← الأجهزة المرتبطة ← ربط جهاز</strong> ثم امسح الرمز</p>
+            <img id="qr-img" alt="رمز QR لربط واتساب" hidden />
+          </div>
+          <div id="conn-open" class="conn-open" hidden>
+            <div class="check-badge">✓</div>
+            <div>
+              <p class="conn-title">متصل بواتساب</p>
+              <p id="conn-account" class="muted"></p>
+            </div>
+          </div>
+          <p id="conn-detail" class="muted"></p>
+          <p id="conn-error" class="error-text" hidden></p>
+          <div class="conn-actions">
+            <button id="btn-reconnect" class="btn btn-ghost" hidden>إعادة الاتصال</button>
+            <button id="btn-logout" class="btn btn-danger" hidden>قطع الربط</button>
+          </div>
+        </article>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-num" id="stat-total">0</span>
+            <span class="stat-label">إجمالي الرسائل المحفوظة</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-num" id="stat-today">0</span>
+            <span class="stat-label">رسائل اليوم</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-num" id="stat-groups">0</span>
+            <span class="stat-label">مجموعات نشطة</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-num" id="stat-reports">0</span>
+            <span class="stat-label">تقارير مولّدة</span>
+          </div>
+        </div>
+      </div>
+
+      <article class="card">
+        <h2>التقارير المجدولة</h2>
+        <ul id="schedule-summary" class="plain-list"></ul>
+        <p class="muted small">كل تقرير مجدول يغطي الفترة المكتملة السابقة. يمكنك تعديل المواعيد من تبويب الإعدادات.</p>
+      </article>
+
+      <article class="card">
+        <h2>آخر التقارير</h2>
+        <div id="home-reports" class="list"></div>
+      </article>
+
+      <article class="card note-card">
+        <h2>كيف يعمل التطبيق؟</h2>
+        <ul class="plain-list">
+          <li>يتصل بحسابك كجهاز مرتبط ويحفظ رسائل المجموعات الجديدة محلياً (بدون إرسال أي رسالة).</li>
+          <li>يحلل الرسائل بحثاً عن أعطال وتأخير ومشاكل مالية وخلافات وطلبات تحتاج توضيحاً — ويقترح حلولاً.</li>
+          <li>يولّد تقارير تلقائية حسب الجدولة، نسختك من البيانات تبقى على جهازك.</li>
+          <li>أضف مفاتيح الذكاء الاصطناعي من الإعدادات للحصول على تلخيص أدق (اختياري).</li>
+        </ul>
+      </article>
+    </section>
+
+    <!-- المجموعات -->
+    <section id="view-groups" class="view">
+      <article class="card">
+        <h2>المجموعات المحفوظة</h2>
+        <p class="muted small">تظهر هنا المجموعات التي وصلت منها رسائل بعد الربط. تُحفظ الرسائل الجديدة فقط أثناء تشغيل التطبيق.</p>
+        <div id="groups-list" class="list"></div>
+      </article>
+    </section>
+
+    <!-- التقارير -->
+    <section id="view-reports" class="view">
+      <article class="card">
+        <h2>توليد تقرير</h2>
+        <div class="form-row">
+          <label>الفترة
+            <select id="report-period">
+              <option value="daily">يومي — اليوم حتى الآن</option>
+              <option value="hourly">كل ساعة — آخر ساعة</option>
+              <option value="monthly">شهري — هذا الشهر حتى الآن</option>
+            </select>
+          </label>
+          <label>المجموعة
+            <select id="report-group">
+              <option value="">كل المجموعات</option>
+            </select>
+          </label>
+          <button id="btn-generate" class="btn btn-primary">توليد التقرير الآن</button>
+          <button id="btn-open-reports-folder" class="btn btn-ghost">فتح مجلد التقارير</button>
+        </div>
+        <p id="report-status" class="muted small"></p>
+      </article>
+
+      <div class="reports-layout">
+        <aside class="card reports-side">
+          <h2>التقارير المحفوظة</h2>
+          <div id="reports-list" class="list"></div>
+        </aside>
+        <article class="card report-viewer">
+          <div class="report-toolbar">
+            <h2>عرض التقرير</h2>
+            <div class="row-gap">
+              <button id="btn-copy-report" class="btn btn-ghost" hidden>نسخ النص</button>
+              <button id="btn-open-report-file" class="btn btn-ghost" hidden>فتح الملف</button>
+            </div>
+          </div>
+          <div id="report-empty" class="empty">اختر تقريراً من القائمة أو وَلّد تقريراً جديداً.</div>
+          <div id="report-view" class="report-md" hidden></div>
+          <p id="report-path" class="muted small mono" hidden></p>
+        </article>
+      </div>
+    </section>
+
+    <!-- الإعدادات -->
+    <section id="view-settings" class="view">
+      <article class="card">
+        <h2>جدولة التقارير</h2>
+        <div class="schedule-grid">
+          <div class="schedule-box">
+            <label class="check-row"><input type="checkbox" id="sch-hourly-enabled" /> <span>تقرير كل ساعة</span></label>
+            <p class="muted small">يغطي الساعة الماضية المكتملة.</p>
+          </div>
+          <div class="schedule-box">
+            <label class="check-row"><input type="checkbox" id="sch-daily-enabled" /> <span>تقرير يومي</span></label>
+            <div class="inline-field">
+              <label>الوقت <input type="time" id="sch-daily-time" /></label>
+            </div>
+            <p class="muted small">يغطي يوم أمس كاملاً.</p>
+          </div>
+          <div class="schedule-box">
+            <label class="check-row"><input type="checkbox" id="sch-monthly-enabled" /> <span>تقرير شهري</span></label>
+            <div class="inline-field">
+              <label>يوم الشهر <input type="number" id="sch-monthly-day" min="1" max="31" /></label>
+              <label>الوقت <input type="time" id="sch-monthly-time" /></label>
+            </div>
+            <p class="muted small">يغطي الشهر الماضي كاملاً (في الأشهر الأقصر يُستخدم آخر يوم).</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2>المجموعات المشمولة</h2>
+        <div class="form-row">
+          <label>الوضع
+            <select id="groups-mode">
+              <option value="all">جميع المجموعات (مع استثناء ما يلي)</option>
+              <option value="include">فقط المجموعات المحددة أدناه</option>
+            </select>
+          </label>
+          <label>المنطقة الزمنية
+            <input type="text" id="timezone" placeholder="Asia/Damascus" />
+          </label>
+        </div>
+        <div class="grid-2 tight">
+          <label>مجموعات مشمولة (اسم أو جزء منه — سطر لكل مجموعة)
+            <textarea id="groups-include" rows="3" placeholder="مثال: فريق المشروع"></textarea>
+          </label>
+          <label>مجموعات مستثناة
+            <textarea id="groups-exclude" rows="3" placeholder="مثال: العائلة"></textarea>
+          </label>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2>التحليل بالذكاء الاصطناعي (اختياري)</h2>
+        <label class="check-row"><input type="checkbox" id="llm-enabled" /> <span>تفعيل التلخيص الذكي عبر واجهة متوافقة مع OpenAI</span></label>
+        <p class="muted small">عند تركه فارغاً أو فشل الاتصال يعود التطبيق تلقائياً إلى التحليل المحلي بالكلمات المفتاحية.</p>
+        <div class="form-row">
+          <label>عنوان الخدمة
+            <input type="text" id="llm-base" placeholder="https://api.openai.com/v1" />
+          </label>
+          <label>المفتاح
+            <input type="password" id="llm-key" placeholder="sk-..." />
+          </label>
+          <label>النموذج
+            <input type="text" id="llm-model" placeholder="gpt-4o-mini" />
+          </label>
+        </div>
+      </article>
+
+      <article class="card" id="update-card">
+        <h2>التطبيق والتحديثات</h2>
+        <p class="muted small">الإصدار الحالي: <strong id="app-version">—</strong> · المصدر: <span id="update-repo" class="mono"></span></p>
+        <div class="row-gap">
+          <button id="btn-check-update" class="btn btn-primary">التحقق من وجود تحديث</button>
+          <button id="btn-open-repo" class="btn btn-ghost">فتح صفحة المشروع على GitHub</button>
+        </div>
+        <p id="update-status" class="muted small"></p>
+      </article>
+
+      <div class="save-bar">
+        <button id="btn-save-settings" class="btn btn-primary">حفظ الإعدادات</button>
+        <button id="btn-open-data-folder" class="btn btn-ghost">فتح مجلد البيانات</button>
+        <span id="settings-paths" class="muted small mono"></span>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="renderer.js" defer></script>
+</body>
+</html>

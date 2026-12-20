@@ -1,0 +1,19 @@
+{
+  "timezone": "Asia/Damascus",
+  "phone": "",
+  "groups": {
+    "mode": "all",
+    "include": [],
+    "exclude": []
+  },
+  "schedules": [
+    { "id": "hourly", "period": "hourly", "enabled": false },
+    { "id": "daily-evening", "period": "daily", "time": "21:00", "enabled": true },
+    { "id": "monthly-first", "period": "monthly", "day": 1, "time": "09:00", "enabled": true }
+  ],
+  "analysis": {
+    "maxMessagesPerReport": 400,
+    "maxLlmChars": 24000,
+    "llm": { "enabled": true, "baseUrl": "", "apiKey": "", "model": "" }
+  }
+}
