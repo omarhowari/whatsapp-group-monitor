@@ -267,6 +267,12 @@ function main() {
   fs.mkdirSync(releaseDir, { recursive: true });
 
   console.log(`1/6 aapt2 compile + link (v${APP_VERSION}, code ${APP_VERSION_CODE})...`);
+  const manifestSrc = fs.readFileSync(path.join(androidDir, 'AndroidManifest.xml'), 'utf8');
+  const manifestOut = path.join(buildDir, 'AndroidManifest.xml');
+  const manifestPatched = manifestSrc
+    .replace(/android:versionCode="[^"]*"/, `android:versionCode="${APP_VERSION_CODE}"`)
+    .replace(/android:versionName="[^"]*"/, `android:versionName="${APP_VERSION}"`);
+  fs.writeFileSync(manifestOut, manifestPatched, 'utf8');
   run(aapt2Exe, ['compile', '--dir', resDir, '-o', compiledRes]);
   run(aapt2Exe, [
     'link',
@@ -275,11 +281,7 @@ function main() {
     '-I',
     androidJar,
     '--manifest',
-    path.join(androidDir, 'AndroidManifest.xml'),
-    '--version-code',
-    String(APP_VERSION_CODE),
-    '--version-name',
-    APP_VERSION,
+    manifestOut,
     '-R',
     compiledRes,
     '--java',
