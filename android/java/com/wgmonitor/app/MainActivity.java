@@ -2,16 +2,22 @@ package com.wgmonitor.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
@@ -55,6 +61,11 @@ public class MainActivity extends Activity {
   private String currentMarkdown = "";
   private UpdateChecker.Info updateInfo;
   private boolean updateChecking = false;
+  private long updateDownloadId = -1;
+  private boolean updateDownloading = false;
+  private BroadcastReceiver updateReceiver;
+  private String pendingUpdateUrl = null;
+  private String pendingUpdateVersion = null;
 
   private Spinner spPeriod;
   private Spinner spGroup;
@@ -88,6 +99,7 @@ public class MainActivity extends Activity {
       getWindow().setNavigationBarColor(Ui.BG);
     } catch (Exception ignored) {}
     NotificationHelper.ensureChannel(this);
+    registerUpdateReceiver();
     buildRoot();
     showTab(0, false);
     handleIntent(getIntent());
@@ -119,7 +131,123 @@ public class MainActivity extends Activity {
   @Override
   protected void onResume() {
     super.onResume();
+    if (pendingUpdateUrl != null) {
+      boolean allowed = true;
+      if (Build.VERSION.SDK_INT >= 26) {
+        try { allowed = getPackageManager().canRequestPackageInstalls(); } catch (Exception ignored) {}
+      }
+      if (allowed) {
+        String u = pendingUpdateUrl;
+        String v = pendingUpdateVersion;
+        pendingUpdateUrl = null;
+        pendingUpdateVersion = null;
+        startApkUpdate(u, v);
+      }
+    }
     if (activeTab != 4) rebuildContent(activeTab);
+  }
+
+  @Override
+  protected void onDestroy() {
+    try {
+      if (updateReceiver != null) unregisterReceiver(updateReceiver);
+    } catch (Exception ignored) {}
+    super.onDestroy();
+  }
+
+  private void registerUpdateReceiver() {
+    try {
+      updateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+          try {
+            long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+            if (id < 0 || id != updateDownloadId) return;
+            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            if (dm == null) return;
+            boolean ok = false;
+            Cursor c = dm.query(new DownloadManager.Query().setFilterById(id));
+            if (c != null) {
+              try {
+                if (c.moveToFirst()) {
+                  int idx = c.getColumnIndex(DownloadManager.COLUMN_STATUS);
+                  if (idx >= 0) ok = c.getInt(idx) == DownloadManager.STATUS_SUCCESSFUL;
+                }
+              } catch (Exception ignored) {
+              } finally {
+                try { c.close(); } catch (Exception ignored) {}
+              }
+            }
+            updateDownloading = false;
+            if (ok) {
+              Uri uri = dm.getUriForDownloadedFile(id);
+              if (uri != null) launchApkInstall(uri);
+              else Toast.makeText(MainActivity.this, "تعذر فتح ملف التحديث", Toast.LENGTH_SHORT).show();
+            } else {
+              Toast.makeText(MainActivity.this, "تعذر تنزيل التحديث، حاول مرة أخرى", Toast.LENGTH_LONG).show();
+            }
+            if (activeTab == 4) rebuildContent(4);
+          } catch (Exception ignored) {}
+        }
+      };
+      IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+      if (Build.VERSION.SDK_INT >= 33) registerReceiver(updateReceiver, filter, Context.RECEIVER_EXPORTED);
+      else registerReceiver(updateReceiver, filter);
+    } catch (Exception ignored) {}
+  }
+
+  private void startApkUpdate(String url, String latest) {
+    String dl = (url == null || !url.startsWith("https://github.com/")) ? UpdateChecker.LATEST_APK_URL : url;
+    if (Build.VERSION.SDK_INT >= 26) {
+      boolean allowed = true;
+      try { allowed = getPackageManager().canRequestPackageInstalls(); } catch (Exception ignored) {}
+      if (!allowed) {
+        pendingUpdateUrl = dl;
+        pendingUpdateVersion = latest;
+        Toast.makeText(this, "اسمح للتطبيق بتثبيت التطبيقات ثم ارجع للتطبيق ليبدأ التحديث", Toast.LENGTH_LONG).show();
+        try {
+          Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+              Uri.parse("package:" + getPackageName()));
+          startActivity(i);
+        } catch (Exception e) {
+          try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES));
+          } catch (Exception ignored) {}
+        }
+        return;
+      }
+    }
+    try {
+      DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+      if (dm == null) {
+        openUrl(dl);
+        return;
+      }
+      DownloadManager.Request req = new DownloadManager.Request(Uri.parse(dl));
+      String title = "تحديث مراقب مجموعات واتساب" + ((latest != null && !latest.isEmpty()) ? " v" + latest : "");
+      req.setTitle(title);
+      req.setDescription("جارٍ تنزيل التحديث داخل التطبيق…");
+      req.setMimeType("application/vnd.android.package-archive");
+      req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+      req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "WGMonitor-update.apk");
+      updateDownloadId = dm.enqueue(req);
+      updateDownloading = true;
+      Toast.makeText(this, "جارٍ تنزيل التحديث… سيُفتح المثبّت تلقائياً عند الانتهاء", Toast.LENGTH_LONG).show();
+      if (activeTab == 4) rebuildContent(4);
+    } catch (Exception e) {
+      Toast.makeText(this, "تعذر بدء تنزيل التحديث", Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  private void launchApkInstall(Uri uri) {
+    try {
+      Intent i = new Intent(Intent.ACTION_VIEW);
+      i.setDataAndType(uri, "application/vnd.android.package-archive");
+      i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+      startActivity(i);
+    } catch (Exception e) {
+      Toast.makeText(this, "تعذر فتح مثبّت الحزمة", Toast.LENGTH_SHORT).show();
+    }
   }
 
   @Override
@@ -462,10 +590,12 @@ public class MainActivity extends Activity {
       LinearLayout row = new LinearLayout(this);
       row.setOrientation(LinearLayout.HORIZONTAL);
       row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-      Button download = Ui.ghostButton(this, "تحميل التحديث");
+      final String latestVer = updateInfo.latest;
+      Button download = Ui.ghostButton(this, updateDownloading ? "جارٍ تنزيل التحديث…" : "تحديث الآن");
+      download.setEnabled(!updateDownloading);
       download.setOnClickListener(new View.OnClickListener() {
         public void onClick(View v) {
-          openUrl(dl);
+          startApkUpdate(dl, latestVer);
         }
       });
       Button page = Ui.ghostButton(this, "صفحة الإصدار");

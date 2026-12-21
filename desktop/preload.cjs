@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('wgm', {
   reconnect: () => ipcRenderer.invoke('whatsapp:reconnect'),
   checkUpdate: () => ipcRenderer.invoke('app:check-update'),
   openUpdate: (url) => ipcRenderer.invoke('app:open-update', url),
+  downloadUpdate: () => ipcRenderer.invoke('app:download-update'),
+  installUpdate: () => ipcRenderer.invoke('app:install-update'),
   openRepo: () => ipcRenderer.invoke('app:open-repo'),
   onEvent: (cb) => {
     const listener = (_e, payload) => cb(payload);

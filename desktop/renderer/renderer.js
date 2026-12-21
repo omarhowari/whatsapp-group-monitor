@@ -313,6 +313,25 @@ function renderPaths() {
   $('settings-paths').textContent = d.paths?.baseDir ? `مجلد البيانات: ${d.paths.baseDir}` : '';
 }
 
+function installState() {
+  const info = ui.data?.update;
+  if (!info || !info.hasUpdate) return null;
+  const st = ui.data?.updateInstall;
+  return st && st.version === info.latest ? st : { version: info.latest, status: 'idle', percent: 0, error: '' };
+}
+
+function updateStatusText(info, st) {
+  if (!info || !info.hasUpdate) return '';
+  const base = `يتوفر إصدار جديد v${info.latest} (لديك v${info.current}).`;
+  if (!st) return base;
+  if (st.status === 'downloading') return `جارٍ تنزيل التحديث v${info.latest} تلقائياً… ${st.percent || 0}%`;
+  if (st.status === 'extracting') return `جارٍ تجهيز التحديث v${info.latest}…`;
+  if (st.status === 'ready') return `التحديث v${info.latest} جاهز — اضغط «إعادة التشغيل والتحديث» لتثبيته فوراً.`;
+  if (st.status === 'installing') return 'جارٍ تثبيت التحديث وإعادة تشغيل التطبيق…';
+  if (st.status === 'error') return `تعذر تجهيز التحديث: ${st.error || 'خطأ غير معروف'} — أعد المحاولة أو حمّله من صفحة الإصدار.`;
+  return base;
+}
+
 function renderUpdate() {
   const d = ui.data;
   if (!d) return;
@@ -322,14 +341,40 @@ function renderUpdate() {
   const banner = $('update-banner');
   const show = !!(info && info.hasUpdate && !ui.updateDismissed);
   banner.hidden = !show;
+  const st = installState();
+  const btn = $('btn-download-update');
   if (show) {
     $('update-title').textContent = `يتوفر تحديث جديد — الإصدار v${info.latest}`;
     const firstNote = (info.notes || '').split(/\r?\n/).find((l) => l.trim()) || '';
-    $('update-sub').textContent = `لديك الإصدار v${info.current}` + (firstNote ? ` · ${firstNote.trim().slice(0, 110)}` : '');
+    let sub = `لديك الإصدار v${info.current}` + (firstNote ? ` · ${firstNote.trim().slice(0, 110)}` : '');
+    if (st?.status === 'downloading') sub = `جارٍ تنزيل التحديث تلقائياً… ${st.percent || 0}%`;
+    else if (st?.status === 'extracting') sub = 'جارٍ تجهيز التحديث…';
+    else if (st?.status === 'ready') sub = 'التحديث جاهز — اضغط «إعادة التشغيل والتحديث» للتثبيت الفوري.';
+    else if (st?.status === 'installing') sub = 'جارٍ تثبيت التحديث وإعادة تشغيل التطبيق…';
+    else if (st?.status === 'error') sub = `تعذر تجهيز التحديث: ${st.error || 'خطأ غير معروف'}`;
+    $('update-sub').textContent = sub;
+    if (btn) {
+      btn.disabled = ['downloading', 'extracting', 'installing'].includes(st?.status);
+      btn.textContent =
+        st?.status === 'downloading'
+          ? `تنزيل التحديث… ${st.percent || 0}%`
+          : st?.status === 'extracting'
+            ? 'جارٍ التجهيز…'
+            : st?.status === 'installing'
+              ? 'جارٍ التثبيت…'
+              : st?.status === 'ready'
+                ? 'إعادة التشغيل والتحديث'
+                : st?.status === 'error'
+                  ? 'إعادة محاولة التحديث'
+                  : 'تحديث الآن';
+    }
+  } else if (btn) {
+    btn.disabled = false;
+    btn.textContent = 'تحديث الآن';
   }
   const status = $('update-status');
   if (status && info && info.hasUpdate) {
-    status.textContent = `يتوفر إصدار جديد v${info.latest} (لديك v${info.current}).`;
+    status.textContent = updateStatusText(info, st);
   }
 }
 
@@ -344,7 +389,7 @@ async function onCheckUpdate() {
     ui.data.update = res.update;
     if (res.update.hasUpdate) {
       ui.updateDismissed = false;
-      status.textContent = `يتوفر إصدار جديد v${res.update.latest} (لديك v${res.update.current}) — اضغط «تحميل التحديث» في الأعلى.`;
+      if (ui.data.updateInstall && ui.data.updateInstall.version !== res.update.latest) ui.data.updateInstall = null;
     } else {
       status.textContent = `أنت تستخدم أحدث إصدار (v${res.update.current}).`;
     }
@@ -567,11 +612,26 @@ function bindEvents() {
 
   $('btn-download-update').addEventListener('click', async () => {
     const info = ui.data?.update;
-    const url = info?.downloadUrl || info?.url;
-    if (!url) return;
-    const res = await window.wgm.openUpdate(url);
-    if (res?.ok) toast('سيُفتح رابط التحميل في المتصفح');
-    else toast('تعذر فتح رابط التحميل');
+    if (!info || !info.hasUpdate) return;
+    const st = installState();
+    if (st?.status === 'ready') {
+      const btn = $('btn-download-update');
+      btn.disabled = true;
+      toast('جارٍ تثبيت التحديث وإعادة تشغيل التطبيق…');
+      const res = await window.wgm.installUpdate();
+      if (!res?.ok) {
+        btn.disabled = false;
+        toast(`تعذر تثبيت التحديث: ${res?.error || 'خطأ'}`);
+        renderUpdate();
+      }
+      return;
+    }
+    if (st && ['downloading', 'extracting', 'installing'].includes(st.status)) return;
+    const btn = $('btn-download-update');
+    btn.disabled = true;
+    const res = await window.wgm.downloadUpdate();
+    if (!res?.ok) toast(`تعذر تنزيل التحديث: ${res?.error || 'خطأ'}`);
+    renderUpdate();
   });
 
   $('btn-dismiss-update').addEventListener('click', () => {
@@ -603,13 +663,18 @@ function bindEvents() {
       ui.data.update = ev.update;
       ui.updateDismissed = false;
       renderUpdate();
-      $('update-status').textContent = `يتوفر إصدار جديد v${ev.update.latest} (لديك v${ev.update.current}).`;
       toast(`يتوفر تحديث جديد: الإصدار v${ev.update.latest}`);
     } else if (ev.type === 'update-checked') {
       ui.data.update = ev.update;
       renderUpdate();
-      if (ev.update?.hasUpdate) {
-        $('update-status').textContent = `يتوفر إصدار جديد v${ev.update.latest} (لديك v${ev.update.current}).`;
+    } else if (ev.type === 'update-install') {
+      const prev = ui.data.updateInstall?.status;
+      ui.data.updateInstall = ev.state;
+      renderUpdate();
+      if (ev.state?.status === 'ready' && prev !== 'ready') {
+        toast(`تم تجهيز التحديث v${ev.state.version} — اضغط «إعادة التشغيل والتحديث»`);
+      } else if (ev.state?.status === 'error' && prev !== 'error') {
+        toast(`تعذر تجهيز التحديث: ${ev.state.error || 'خطأ'}`);
       }
     }
   });

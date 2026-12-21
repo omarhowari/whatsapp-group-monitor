@@ -1,9 +1,11 @@
 import { app, BrowserWindow, ipcMain, shell, clipboard, Menu, Notification } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { DEFAULT_REPO, checkForUpdate } from '../src/updater.js';
+import { downloadFile, extractZip, resolveUpdateRoot, writeUpdaterScript, spawnUpdater } from './update-installer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -19,6 +21,9 @@ let win = null;
 let mods = null;
 let baseDir = '';
 let updateState = null;
+let updateInstall = { version: '', status: 'idle', percent: 0, error: '' };
+let updateInstallDir = '';
+let updateDownloadPromise = null;
 const chatWindows = new Map();
 
 const PERIOD_LABEL = { hourly: 'كل ساعة', daily: 'يومي', monthly: 'شهري' };
@@ -104,8 +109,100 @@ function getStatePayload() {
     version: app.getVersion(),
     repo: UPDATE_REPO,
     update: updateState,
+    updateInstall: updateInstallPayload(),
     platform: process.platform
   };
+}
+
+function updateInstallPayload() {
+  return { version: updateInstall.version, status: updateInstall.status, percent: updateInstall.percent, error: updateInstall.error };
+}
+
+function setUpdateInstall(patch) {
+  updateInstall = { ...updateInstall, ...patch };
+  broadcast({ type: 'update-install', state: updateInstallPayload() });
+  return updateInstallPayload();
+}
+
+function startUpdateDownload(info) {
+  if (!info?.hasUpdate || !info?.downloadUrl) return Promise.resolve({ ok: false, error: 'لا يوجد تحديث متاح' });
+  if (!/^https:\/\/github\.com\/[^\s]+$/i.test(info.downloadUrl)) {
+    return Promise.resolve({ ok: false, error: 'رابط التحديث غير صالح' });
+  }
+  const latest = info.latest;
+  if (updateInstall.version === latest && ['downloading', 'extracting', 'ready', 'installing'].includes(updateInstall.status)) {
+    return updateDownloadPromise || Promise.resolve({ ok: true, status: updateInstall.status });
+  }
+  updateInstall = { version: latest, status: 'downloading', percent: 0, error: '' };
+  updateInstallDir = '';
+  broadcast({ type: 'update-install', state: updateInstallPayload() });
+
+  const job = (async () => {
+    const tmpRoot = path.join(os.tmpdir(), 'wgm-update', latest);
+    const zipPath = path.join(tmpRoot, 'WhatsAppGroupMonitor-win.zip');
+    const appDir = path.join(tmpRoot, 'app');
+    try {
+      try {
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      } catch {
+        /* تجاهل */
+      }
+      await downloadFile(info.downloadUrl, zipPath, {
+        onProgress: ({ percent }) => {
+          if (updateInstall.status === 'downloading') {
+            setUpdateInstall({ percent: percent == null ? updateInstall.percent : percent });
+          }
+        }
+      });
+      setUpdateInstall({ status: 'extracting', percent: 100 });
+      extractZip(zipPath, appDir);
+      const root = resolveUpdateRoot(appDir);
+      if (!root) throw new Error('ملف التحديث غير مكتمل (لم يُعثر على ملفات التطبيق)');
+      updateInstallDir = root;
+      setUpdateInstall({ status: 'ready', percent: 100, error: '' });
+      return { ok: true, status: 'ready' };
+    } catch (err) {
+      updateInstallDir = '';
+      const message = err?.message || String(err);
+      setUpdateInstall({ status: 'error', error: message });
+      return { ok: false, error: message };
+    } finally {
+      updateDownloadPromise = null;
+    }
+  })();
+  updateDownloadPromise = job;
+  return job;
+}
+
+function applyUpdate() {
+  if (!app.isPackaged) return { ok: false, error: 'التحديث التلقائي متاح فقط للنسخة المثبتة' };
+  if (updateInstall.status !== 'ready' || !updateInstallDir) return { ok: false, error: 'التحديث لم يُجهَّز بعد' };
+  const targetDir = path.dirname(process.execPath);
+  try {
+    const probe = path.join(targetDir, '.wgm-update-test');
+    fs.writeFileSync(probe, '');
+    fs.rmSync(probe, { force: true });
+  } catch {
+    return { ok: false, error: 'لا توجد صلاحية لتعديل مجلد التطبيق' };
+  }
+  const scriptPath = path.join(os.tmpdir(), 'wgm-update', `apply-${updateInstall.version}.ps1`);
+  try {
+    writeUpdaterScript(scriptPath, { pid: process.pid, sourceDir: updateInstallDir, targetDir, exePath: process.execPath });
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+  setUpdateInstall({ status: 'installing' });
+  spawnUpdater(scriptPath);
+  setTimeout(() => {
+    try {
+      mods?.db?.closeDb();
+    } catch {
+      /* تجاهل */
+    }
+    app.quit();
+    setTimeout(() => app.exit(0), 1500);
+  }, 500);
+  return { ok: true };
 }
 
 async function checkUpdates(manual) {
@@ -128,6 +225,7 @@ async function checkUpdates(manual) {
         }
       }
       broadcast({ type: 'update-available', update: updateState });
+      if (app.isPackaged && !SMOKE) startUpdateDownload(updateState).catch(() => {});
     }
     return { ok: true, update: updateState };
   } catch (err) {
@@ -295,6 +393,10 @@ function registerIpc() {
   ipcMain.handle('app:check-update', () => checkUpdates(true));
 
   ipcMain.handle('app:open-update', (_e, target) => openExternalGithub(target));
+
+  ipcMain.handle('app:download-update', () => startUpdateDownload(updateState));
+
+  ipcMain.handle('app:install-update', () => applyUpdate());
 
   ipcMain.handle('app:open-repo', () => {
     shell.openExternal(`https://github.com/${UPDATE_REPO}`);

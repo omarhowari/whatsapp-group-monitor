@@ -83,13 +83,13 @@ public final class NotificationHelper {
       String url = downloadUrl == null ? "" : downloadUrl;
       if (!url.startsWith("https://github.com/")) url = UpdateChecker.LATEST_APK_URL;
 
-      Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
-      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      Intent intent = new Intent(ctx, MainActivity.class);
+      intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
       PendingIntent pi = PendingIntent.getActivity(ctx, 2001, intent,
           PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
       String title = "يتوفر تحديث جديد";
-      String text = "الإصدار v" + latest + " متاح الآن — اضغط لتحميل النسخة الجديدة";
+      String text = "الإصدار v" + latest + " متاح الآن — اضغط لفتح التطبيق وتحديثه مباشرة";
 
       Notification.Builder b = Build.VERSION.SDK_INT >= 26
           ? new Notification.Builder(ctx, CHANNEL_UPDATES)
