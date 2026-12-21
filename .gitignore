@@ -5,7 +5,7 @@ reports/
 .demo/
 .smoke/
 release/
-release-tmp/
+release-tmp*/
 android/build/
 .env
 *.db

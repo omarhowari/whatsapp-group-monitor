@@ -19,6 +19,7 @@ let win = null;
 let mods = null;
 let baseDir = '';
 let updateState = null;
+const chatWindows = new Map();
 
 const PERIOD_LABEL = { hourly: 'كل ساعة', daily: 'يومي', monthly: 'شهري' };
 
@@ -236,6 +237,58 @@ function sanitizeConfig(incoming, current) {
   };
 }
 
+function openChatWindow(jid) {
+  if (!jid || !jid.endsWith('@g.us')) return { ok: false };
+  const existing = chatWindows.get(jid);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.show();
+    existing.focus();
+    return { ok: true };
+  }
+  const conv = mods.db.listConversations().find((c) => c.jid === jid);
+  const child = new BrowserWindow({
+    width: 940,
+    height: 800,
+    minWidth: 640,
+    minHeight: 500,
+    show: false,
+    backgroundColor: '#D3D3D3',
+    title: conv?.name ? `${conv.name} — التفاصيل` : 'تفاصيل المحادثة',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-chat.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: false
+    }
+  });
+  child.once('ready-to-show', () => {
+    if (!SMOKE) child.show();
+  });
+  child.on('closed', () => {
+    chatWindows.delete(jid);
+  });
+  chatWindows.set(jid, child);
+  child.loadFile(path.join(__dirname, 'renderer', 'chat.html'), { query: { jid } });
+  return { ok: true };
+}
+
+function readChatPayload(jid) {
+  const target = String(jid || '');
+  if (!target || !target.endsWith('@g.us')) return null;
+  const summary = mods.db.listConversations().find((c) => c.jid === target) || null;
+  const messages = mods.db.getConversationMessages(target, 1000);
+  return {
+    jid: target,
+    name: summary?.name || messages[0]?.group_name || target,
+    summary,
+    messages
+  };
+}
+
 function registerIpc() {
   ipcMain.handle('app:get-state', () => getStatePayload());
 
@@ -280,6 +333,10 @@ function registerIpc() {
   });
 
   ipcMain.handle('chats:get', (_e, jid) => mods.db.getConversationMessages(String(jid || ''), 300));
+
+  ipcMain.handle('chats:open-window', (_e, jid) => openChatWindow(String(jid || '')));
+
+  ipcMain.handle('chat:get', (_e, jid) => readChatPayload(jid));
 
   ipcMain.handle('report:open-folder', async () => {
     await shell.openPath(process.env.WGM_REPORTS_DIR);
@@ -433,27 +490,51 @@ async function runSmoke() {
 
   await win.webContents.executeJavaScript(`document.querySelector('[data-tab="chats"]').click()`);
   await wait(700);
-  const chatsDom = await win.webContents.executeJavaScript(`(() => {
-    const info = {
-      viewVisible: document.getElementById('view-chats')?.classList.contains('active') || false,
-      hasList: !!document.getElementById('chats-list'),
-      hasPane: !!document.getElementById('chat-messages'),
-      emptyText: (document.querySelector('#chats-list .empty')?.textContent || '').slice(0, 40),
-      items: document.querySelectorAll('#chats-list [data-chat-jid]').length,
-      bubbles: 0,
-      title: ''
-    };
-    const first = document.querySelector('#chats-list [data-chat-jid]');
-    if (!first) return info;
-    first.click();
-    return new Promise((res) => setTimeout(() => {
-      info.bubbles = document.querySelectorAll('#chat-messages .chat-bubble').length;
-      info.title = (document.getElementById('chat-title')?.textContent || '').trim();
-      res(info);
-    }, 700));
-  })()`);
+  const chatsDom = await win.webContents.executeJavaScript(`(() => ({
+    viewVisible: document.getElementById('view-chats')?.classList.contains('active') || false,
+    hasList: !!document.getElementById('chats-list'),
+    inlinePaneGone: !document.getElementById('chat-messages'),
+    summaryText: (document.getElementById('chats-summary')?.textContent || '').trim(),
+    chips: document.querySelectorAll('#chats-list .conv-chip').length,
+    emptyText: (document.querySelector('#chats-list .empty')?.textContent || '').slice(0, 40),
+    items: document.querySelectorAll('#chats-list [data-conv-jid]').length,
+    title: ''
+  }))()`);
   await saveShot('desktop-chats.png');
-  if (chatsDom.bubbles > 0) await saveShot('desktop-chat-thread.png');
+
+  const chatWinDom = { opened: false, bubbles: 0, detailChips: 0, title: '', stats: 0 };
+  if (chatsDom.items > 0) {
+    await win.webContents.executeJavaScript(`document.querySelector('#chats-list [data-conv-jid]').click()`);
+    let chatWin = null;
+    for (let i = 0; i < 30 && !chatWin; i++) {
+      await wait(250);
+      chatWin = BrowserWindow.getAllWindows().find((w) => w !== win && !w.isDestroyed() && w.webContents.getURL().includes('chat.html'));
+    }
+    if (chatWin) {
+      for (let i = 0; i < 30; i++) {
+        await wait(250);
+        const ready = await chatWin.webContents
+          .executeJavaScript(`document.querySelectorAll('#chat-messages .chat-bubble').length > 0 || !!document.querySelector('#chat-messages .empty')`)
+          .catch(() => false);
+        if (ready) break;
+      }
+      await wait(400);
+      const info = await chatWin.webContents
+        .executeJavaScript(`(() => ({
+          opened: true,
+          bubbles: document.querySelectorAll('#chat-messages .chat-bubble').length,
+          detailChips: document.querySelectorAll('#chat-messages .chat-detail-chip').length,
+          stats: document.querySelectorAll('#chat-info .chat-stat').length,
+          title: (document.getElementById('chat-name')?.textContent || '').trim()
+        }))()`)
+        .catch((err) => ({ opened: false, error: String(err) }));
+      Object.assign(chatWinDom, info);
+      const shot = await chatWin.webContents.capturePage();
+      fs.writeFileSync(path.join(outDir, 'desktop-chat-window.png'), shot.toPNG());
+      chatWin.close();
+      await wait(300);
+    }
+  }
 
   await win.webContents.executeJavaScript(`document.querySelector('[data-tab="settings"]').click()`);
   await wait(700);
@@ -473,13 +554,14 @@ async function runSmoke() {
     qrOrConnected: dom.qrVisible || dom.statusText.includes('متصل'),
     reportGenerated: !!gen.ok && gen.len > 100,
     reportsViewer: reportsDom.listCount >= 1 && reportsDom.viewerVisible,
-    chatsView: chatsDom.viewVisible && chatsDom.hasList && chatsDom.hasPane,
+    chatsSummary: chatsDom.viewVisible && chatsDom.hasList && chatsDom.inlinePaneGone,
+    chatWindow: chatsDom.items === 0 || (chatWinDom.opened && chatWinDom.bubbles > 0 && chatWinDom.detailChips > 0 && chatWinDom.stats >= 4),
     settingsForm: settingsDom.inputs >= 12 && settingsDom.timezone.length > 0,
     updateUi: settingsDom.updateButton && settingsDom.appVersion.includes('.')
   };
   const failed = Object.entries(checks).filter(([, v]) => !v).map(([k]) => k);
-  fs.writeFileSync(path.join(outDir, 'smoke-result.json'), JSON.stringify({ dom, gen, reportsDom, chatsDom, settingsDom, checks, failed }, null, 2));
-  console.log('SMOKE_DOM', JSON.stringify({ dom, gen, reportsDom, chatsDom, settingsDom, checks }));
+  fs.writeFileSync(path.join(outDir, 'smoke-result.json'), JSON.stringify({ dom, gen, reportsDom, chatsDom, chatWinDom, settingsDom, checks, failed }, null, 2));
+  console.log('SMOKE_DOM', JSON.stringify({ dom, gen, reportsDom, chatsDom, chatWinDom, settingsDom, checks }));
   if (failed.length) {
     console.error('SMOKE_FAIL', failed.join(','));
     app.exit(1);

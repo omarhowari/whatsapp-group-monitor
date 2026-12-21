@@ -3,14 +3,12 @@ const $ = (id) => document.getElementById(id);
 const ui = {
   data: null,
   activeReport: null,
-  activeChatJid: null,
   settingsLoaded: false,
   toastTimer: null,
   updateDismissed: false
 };
 
 const PERIOD_LABEL = { hourly: 'كل ساعة', daily: 'يومي', monthly: 'شهري' };
-const MEDIA_LABEL = { image: 'صورة', video: 'فيديو', audio: 'رسالة صوتية', sticker: 'ملصق', document: 'ملف', location: 'موقع', contact: 'جهة اتصال' };
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -216,14 +214,10 @@ function renderGroups() {
 
 /* ------------------------------ المحادثات ------------------------------ */
 
-function fmtChatTime(ts) {
-  if (!ts) return '';
-  return new Intl.DateTimeFormat('ar-SY-u-nu-latn', { timeStyle: 'short' }).format(new Date(ts));
-}
-
-function fmtDay(ts) {
-  if (!ts) return '';
-  return new Intl.DateTimeFormat('ar-SY-u-nu-latn', { dateStyle: 'full' }).format(new Date(ts));
+async function openConversation(jid) {
+  if (!jid) return;
+  const res = await window.wgm.openChatWindow(jid);
+  if (!res?.ok) toast('تعذر فتح نافذة تفاصيل المحادثة');
 }
 
 function renderConversations() {
@@ -231,76 +225,37 @@ function renderConversations() {
   if (!d) return;
   const convs = (d.conversations || []).filter((c) => c.message_count > 0);
   const list = $('chats-list');
+  const summaryEl = $('chats-summary');
+  if (summaryEl) {
+    const totalMsgs = convs.reduce((sum, c) => sum + (Number(c.message_count) || 0), 0);
+    summaryEl.textContent = convs.length ? `${fmtNumber(convs.length)} مجموعة · ${fmtNumber(totalMsgs)} رسالة محفوظة` : '';
+  }
   if (!convs.length) {
     list.innerHTML = '<div class="empty">لا توجد رسائل محفوظة بعد. اربط واتساب واترك التطبيق يعمل؛ ستظهر هنا كل مجموعة تصل منها رسائل.</div>';
-    if (!ui.activeChatJid) clearChatView();
     return;
   }
-  if (ui.activeChatJid && !convs.some((c) => c.jid === ui.activeChatJid)) ui.activeChatJid = null;
   list.innerHTML = convs
     .map((c) => {
       const preview = String(c.last_text || '').replace(/\s+/g, ' ').trim();
       const sender = c.last_sender ? `${c.last_sender}: ` : '';
+      const chips = [
+        `${fmtNumber(c.message_count)} رسالة`,
+        `${fmtNumber(c.senders_count)} مشارك`,
+        c.media_count ? `${fmtNumber(c.media_count)} مرفق` : null,
+        `آخر نشاط: ${fmtDateTime(c.last_message_at)}`
+      ]
+        .filter(Boolean)
+        .map((t) => `<span class="conv-chip">${esc(t)}</span>`)
+        .join('');
       return (
-        `<button class="chat-item${ui.activeChatJid === c.jid ? ' active' : ''}" data-chat-jid="${esc(c.jid)}">` +
-        `<span class="chat-item-top"><span class="chat-name">${esc(c.name || c.jid)}</span>` +
-        `<span class="chat-count">${fmtNumber(c.message_count)}</span></span>` +
-        `<span class="chat-preview">${esc(preview ? sender + preview : 'لا يوجد نص محفوظ')}</span>` +
-        `<span class="chat-date">${fmtDateTime(c.last_message_at)}</span></button>`
+        `<button class="conv-item" data-conv-jid="${esc(c.jid)}">` +
+        `<span class="conv-top"><span class="conv-name">${esc(c.name || c.jid)}</span>` +
+        `<span class="conv-open">فتح الرسائل بالتفاصيل ‹</span></span>` +
+        `<span class="conv-stats">${chips}</span>` +
+        `<span class="conv-preview">${esc(preview ? sender + preview : 'لا يوجد نص محفوظ')}</span></button>`
       );
     })
     .join('');
-}
-
-function clearChatView() {
-  $('chat-title').textContent = 'اختر محادثة';
-  $('chat-meta').textContent = '';
-  $('chat-empty').hidden = false;
-  $('chat-empty').textContent = 'اختر مجموعة من القائمة لعرض الرسائل المحفوظة منها.';
-  $('chat-messages').hidden = true;
-  $('chat-messages').innerHTML = '';
-}
-
-function chatTitleFor(jid) {
-  const conv = (ui.data?.conversations || []).find((c) => c.jid === jid);
-  return conv?.name || (ui.data?.groups || []).find((g) => g.jid === jid)?.name || jid;
-}
-
-function renderChatMessages(messages) {
-  const rows = [];
-  let lastDay = '';
-  for (const m of messages) {
-    const day = fmtDay(m.timestamp);
-    if (day !== lastDay) {
-      lastDay = day;
-      rows.push(`<div class="chat-day">${esc(day)}</div>`);
-    }
-    const sender = m.from_me ? 'أنا' : m.sender_name || 'عضو';
-    const media = m.media_type ? `<span class="chat-media">${esc(MEDIA_LABEL[m.media_type] || m.media_type)}</span>` : '';
-    rows.push(
-      `<div class="chat-row${m.from_me ? ' me' : ''}">` +
-        `<div class="chat-bubble"><div class="chat-head"><span class="chat-sender">${esc(sender)}</span>` +
-        `<span class="chat-time">${esc(fmtChatTime(m.timestamp))}</span></div>` +
-        `<p class="chat-text">${esc(m.text)}</p>${media}</div></div>`
-    );
-  }
-  $('chat-messages').innerHTML = rows.join('') || '<div class="empty">لا توجد رسائل في هذه المحادثة.</div>';
-}
-
-async function loadChat(jid, silent = false) {
-  if (!jid) return;
-  ui.activeChatJid = jid;
-  const messages = await window.wgm.getChatMessages(jid);
-  const conv = (ui.data?.conversations || []).find((c) => c.jid === jid);
-  $('chat-title').textContent = chatTitleFor(jid);
-  $('chat-meta').textContent = conv ? `${fmtNumber(conv.message_count)} رسالة محفوظة · آخر رسالة ${fmtDateTime(conv.last_message_at)}` : '';
-  $('chat-empty').hidden = true;
-  const box = $('chat-messages');
-  box.hidden = false;
-  renderChatMessages(messages);
-  if (!silent) box.scrollTo({ top: box.scrollHeight });
-  else box.scrollTop = box.scrollHeight;
-  renderConversations();
 }
 
 function renderGroupSelect() {
@@ -571,15 +526,13 @@ function bindEvents() {
   });
 
   $('chats-list').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-chat-jid]');
-    if (btn) loadChat(btn.dataset.chatJid);
+    const btn = e.target.closest('[data-conv-jid]');
+    if (btn) openConversation(btn.dataset.convJid);
   });
 
   $('groups-list').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-open-chat]');
-    if (!btn) return;
-    showTab('chats');
-    loadChat(btn.dataset.openChat);
+    if (btn) openConversation(btn.dataset.openChat);
   });
 
   $('btn-copy-report').addEventListener('click', async () => {
@@ -639,7 +592,6 @@ function bindEvents() {
       renderConn();
     } else if (ev.type === 'messages-updated') {
       await refresh();
-      if (ui.activeChatJid) await loadChat(ui.activeChatJid, true);
     } else if (ev.type === 'groups-updated' || ev.type === 'reports-updated') {
       await refresh();
     } else if (ev.type === 'report-created') {

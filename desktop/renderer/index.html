@@ -109,21 +109,14 @@
 
     <!-- المحادثات -->
     <section id="view-chats" class="view">
-      <div class="chats-layout">
-        <aside class="card chats-side">
-          <h2>المحادثات المحفوظة</h2>
-          <p class="muted small">تظهر المجموعات التي وصلت منها رسائل أثناء تشغيل التطبيق.</p>
-          <div id="chats-list" class="list"></div>
-        </aside>
-        <article class="card chat-pane">
-          <div class="report-toolbar">
-            <h2 id="chat-title">اختر محادثة</h2>
-            <span id="chat-meta" class="muted small"></span>
-          </div>
-          <div id="chat-empty" class="empty">اختر مجموعة من القائمة لعرض الرسائل المحفوظة منها.</div>
-          <div id="chat-messages" class="chat-messages" hidden></div>
-        </article>
-      </div>
+      <article class="card">
+        <div class="report-toolbar">
+          <h2>ملخص المجموعات</h2>
+          <span id="chats-summary" class="muted small"></span>
+        </div>
+        <p class="muted small">ملخص لكل مجموعة وصلت منها رسائل أثناء تشغيل التطبيق. اضغط على أي مجموعة لفتح رسائلها بالتفاصيل في نافذة مستقلة.</p>
+        <div id="chats-list" class="list"></div>
+      </article>
     </section>
 
     <!-- المجموعات -->

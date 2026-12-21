@@ -120,6 +120,10 @@ export function listConversations() {
                     MAX(m.group_name), m.group_jid) AS name,
            COUNT(*) AS message_count,
            MAX(m.timestamp) AS last_message_at,
+           MIN(m.timestamp) AS first_message_at,
+           SUM(CASE WHEN m.media_type IS NOT NULL AND m.media_type <> '' THEN 1 ELSE 0 END) AS media_count,
+           (SELECT COUNT(DISTINCT COALESCE(NULLIF(x.sender_jid, ''), NULLIF(x.sender_name, ''), 'unknown'))
+              FROM messages x WHERE x.group_jid = m.group_jid) AS senders_count,
            (SELECT x.text FROM messages x WHERE x.group_jid = m.group_jid ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) AS last_text,
            (SELECT x.sender_name FROM messages x WHERE x.group_jid = m.group_jid ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) AS last_sender
     FROM messages m
