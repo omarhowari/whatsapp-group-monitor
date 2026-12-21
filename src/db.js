@@ -92,17 +92,19 @@ export function upsertGroup(jid, name, lastSeen = Date.now()) {
 
 export function listGroups() {
   return getDb().prepare(`
-    SELECT g.jid, COALESCE(g.name, (SELECT m.group_name FROM messages m WHERE m.group_jid = g.jid AND m.group_name IS NOT NULL LIMIT 1), g.jid) AS name,
+    SELECT g.jid, COALESCE(NULLIF(g.name, ''), (SELECT m.group_name FROM messages m WHERE m.group_jid = g.jid AND m.group_name IS NOT NULL LIMIT 1), g.jid) AS name,
            (SELECT COUNT(*) FROM messages m WHERE m.group_jid = g.jid) AS message_count,
            (SELECT MAX(timestamp) FROM messages m WHERE m.group_jid = g.jid) AS last_message_at
     FROM groups g
-    UNION
-    SELECT m.group_jid AS jid, COALESCE(MAX(m.group_name), m.group_jid) AS name, COUNT(*) AS message_count, MAX(m.timestamp) AS last_message_at
-    FROM messages m
-    WHERE m.group_jid NOT IN (SELECT jid FROM groups)
-    GROUP BY m.group_jid
-    ORDER BY message_count DESC
+    ORDER BY message_count DESC, last_message_at DESC
   `).all();
+}
+
+export function pruneMessagesOutsideGroups() {
+  const res = getDb().prepare(`
+    DELETE FROM messages WHERE group_jid NOT IN (SELECT jid FROM groups)
+  `).run();
+  return Number(res.changes || 0);
 }
 
 export function getGroupNameMap() {

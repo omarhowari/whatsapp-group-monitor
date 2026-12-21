@@ -10,7 +10,7 @@ import pino from 'pino';
 import qrcode from 'qrcode-terminal';
 import { AUTH_DIR, ensureDirs } from './paths.js';
 import { loadConfig } from './config.js';
-import { getGroupNameMap, saveMessage, upsertGroup } from './db.js';
+import { getGroupNameMap, pruneMessagesOutsideGroups, saveMessage, upsertGroup } from './db.js';
 
 let reconnectTimer = null;
 let refreshTimer = null;
@@ -163,6 +163,8 @@ async function refreshGroups(sock, onEvent) {
     }
     upsertGroup(jid, name);
   }
+  const pruned = pruneMessagesOutsideGroups();
+  if (pruned > 0 && onEvent) emit(onEvent, { type: 'message' });
   emit(onEvent, { type: 'groups', count: entries.length, updated });
 }
 
@@ -178,7 +180,8 @@ async function storeWAMessage(sock, msg, { historical = false } = {}) {
   const timestamp = rawTs < 1e12 ? rawTs * 1000 : rawTs;
   const senderJid = msg.key.participant || '';
   const senderName = msg.pushName || (senderJid ? jidShort(senderJid) : msg.key.fromMe ? 'أنا' : 'عضو');
-  const groupName = (await ensureGroupName(sock, jid)) || null;
+  const groupName = await ensureGroupName(sock, jid);
+  if (!groupName) return false;
 
   const inserted = saveMessage({
     id: msg.key.id,

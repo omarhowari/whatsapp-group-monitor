@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-group-monitor",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "مراقب مجموعات واتساب: يحفظ الرسائل، يحلل المشاكل، ويولّد تقارير دورية بالعربية",
   "type": "module",

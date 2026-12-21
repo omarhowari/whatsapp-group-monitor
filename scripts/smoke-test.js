@@ -10,7 +10,7 @@ process.env.WGM_REPORTS_DIR = path.join(tmp, 'reports');
 process.env.WGM_CONFIG = path.join(tmp, 'config.json');
 
 const { applyTimezone } = await import('../src/time.js');
-const { getDb, saveMessage, upsertGroup, closeDb, listGroups } = await import('../src/db.js');
+const { getDb, saveMessage, upsertGroup, closeDb, listGroups, pruneMessagesOutsideGroups } = await import('../src/db.js');
 const { loadConfig } = await import('../src/config.js');
 const { seedSampleData } = await import('./sample-data.js');
 const { generateReport } = await import('../src/reporter.js');
@@ -46,6 +46,21 @@ check('المجموعة الأكثر نشاطاً هي فريق المشروع (
 check('إعادة الإدخال لا تكرر الرسائل (INSERT OR IGNORE)', () => {
   const again = seedSampleData({ saveMessage, upsertGroup });
   assert.equal(again.inserted, 0);
+});
+check('تُحذف رسائل المحادثات خارج قائمة المجموعات', () => {
+  saveMessage({
+    id: 'stray-1',
+    groupJid: '120363000000000000@g.us',
+    groupName: null,
+    senderJid: null,
+    senderName: 'عضو',
+    text: '@',
+    mediaType: null,
+    timestamp: Date.now(),
+    fromMe: false
+  });
+  assert.equal(pruneMessagesOutsideGroups(), 1);
+  assert.equal(listGroups().length, 2);
 });
 
 console.log('2) توليد تقرير يومي شامل');
