@@ -91,6 +91,7 @@ function getStatePayload() {
     qr: qrDataUrl,
     stats: getStats(),
     groups: mods.db.listGroups(),
+    conversations: mods.db.listConversations(),
     reports: listReportRows(),
     config: cfg,
     paths: {
@@ -173,6 +174,8 @@ async function onWhatsAppEvent(ev) {
     broadcast({ type: 'wa-pairing', code: ev.code });
   } else if (ev.type === 'groups') {
     broadcast({ type: 'groups-updated' });
+  } else if (ev.type === 'message') {
+    broadcast({ type: 'messages-updated' });
   } else if (ev.type === 'error') {
     waState.error = ev.message || '';
     broadcast({ type: 'wa-status', wa: { ...waState } });
@@ -275,6 +278,8 @@ function registerIpc() {
     const row = mods.db.getDb().prepare('SELECT * FROM reports WHERE id = ?').get(Number(id));
     return row || null;
   });
+
+  ipcMain.handle('chats:get', (_e, jid) => mods.db.getConversationMessages(String(jid || ''), 300));
 
   ipcMain.handle('report:open-folder', async () => {
     await shell.openPath(process.env.WGM_REPORTS_DIR);
@@ -426,6 +431,30 @@ async function runSmoke() {
   })()`);
   await saveShot('desktop-reports.png');
 
+  await win.webContents.executeJavaScript(`document.querySelector('[data-tab="chats"]').click()`);
+  await wait(700);
+  const chatsDom = await win.webContents.executeJavaScript(`(() => {
+    const info = {
+      viewVisible: document.getElementById('view-chats')?.classList.contains('active') || false,
+      hasList: !!document.getElementById('chats-list'),
+      hasPane: !!document.getElementById('chat-messages'),
+      emptyText: (document.querySelector('#chats-list .empty')?.textContent || '').slice(0, 40),
+      items: document.querySelectorAll('#chats-list [data-chat-jid]').length,
+      bubbles: 0,
+      title: ''
+    };
+    const first = document.querySelector('#chats-list [data-chat-jid]');
+    if (!first) return info;
+    first.click();
+    return new Promise((res) => setTimeout(() => {
+      info.bubbles = document.querySelectorAll('#chat-messages .chat-bubble').length;
+      info.title = (document.getElementById('chat-title')?.textContent || '').trim();
+      res(info);
+    }, 700));
+  })()`);
+  await saveShot('desktop-chats.png');
+  if (chatsDom.bubbles > 0) await saveShot('desktop-chat-thread.png');
+
   await win.webContents.executeJavaScript(`document.querySelector('[data-tab="settings"]').click()`);
   await wait(700);
   const settingsDom = await win.webContents.executeJavaScript(`(() => ({
@@ -440,16 +469,17 @@ async function runSmoke() {
   const checks = {
     titleIsArabic: dom.title.includes('مراقب'),
     rtl: dom.dir === 'rtl' && dom.lang === 'ar',
-    fourTabs: dom.tabs.length === 4,
+    fiveTabs: dom.tabs.length === 5,
     qrOrConnected: dom.qrVisible || dom.statusText.includes('متصل'),
     reportGenerated: !!gen.ok && gen.len > 100,
     reportsViewer: reportsDom.listCount >= 1 && reportsDom.viewerVisible,
+    chatsView: chatsDom.viewVisible && chatsDom.hasList && chatsDom.hasPane,
     settingsForm: settingsDom.inputs >= 12 && settingsDom.timezone.length > 0,
     updateUi: settingsDom.updateButton && settingsDom.appVersion.includes('.')
   };
   const failed = Object.entries(checks).filter(([, v]) => !v).map(([k]) => k);
-  fs.writeFileSync(path.join(outDir, 'smoke-result.json'), JSON.stringify({ dom, gen, reportsDom, settingsDom, checks, failed }, null, 2));
-  console.log('SMOKE_DOM', JSON.stringify({ dom, gen, reportsDom, settingsDom, checks }));
+  fs.writeFileSync(path.join(outDir, 'smoke-result.json'), JSON.stringify({ dom, gen, reportsDom, chatsDom, settingsDom, checks, failed }, null, 2));
+  console.log('SMOKE_DOM', JSON.stringify({ dom, gen, reportsDom, chatsDom, settingsDom, checks }));
   if (failed.length) {
     console.error('SMOKE_FAIL', failed.join(','));
     app.exit(1);

@@ -289,7 +289,7 @@ export async function connectToWhatsApp(options = {}) {
     if (type !== 'notify' && type !== 'append') return;
     for (const msg of messages || []) {
       try {
-        await storeWAMessage(sock, msg);
+        if (await storeWAMessage(sock, msg)) emit(onEvent, { type: 'message' });
       } catch (err) {
         if (process.env.WGM_VERBOSE) console.error('[واتساب] خطأ في حفظ رسالة:', err?.message || err);
       }

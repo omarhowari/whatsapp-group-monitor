@@ -41,16 +41,17 @@ import java.util.List;
 
 public class MainActivity extends Activity {
   private static final int REQ_NOTIF = 41;
-  private static final String[] TAB_TITLES = { "الرئيسية", "المجموعات", "التقارير", "الإعدادات" };
+  private static final String[] TAB_TITLES = { "الرئيسية", "المحادثات", "المجموعات", "التقارير", "الإعدادات" };
   private static final String[] PERIOD_VALUES = { "hourly", "daily", "monthly" };
   private static final String[] PERIOD_LABELS = { "آخر ساعة", "اليوم حتى الآن", "هذا الشهر حتى الآن" };
   private static final String[] MODE_LABELS = { "كل المجموعات", "المجموعات المحددة فقط" };
 
   private ScrollView scroll;
   private LinearLayout content;
-  private final TextView[] tabViews = new TextView[4];
+  private final TextView[] tabViews = new TextView[5];
   private int activeTab = 0;
   private long selectedReportId = -1;
+  private String activeChatJid = null;
   private String currentMarkdown = "";
   private UpdateChecker.Info updateInfo;
   private boolean updateChecking = false;
@@ -118,7 +119,7 @@ public class MainActivity extends Activity {
   @Override
   protected void onResume() {
     super.onResume();
-    if (activeTab != 3) rebuildContent(activeTab);
+    if (activeTab != 4) rebuildContent(activeTab);
   }
 
   @Override
@@ -134,9 +135,11 @@ public class MainActivity extends Activity {
     if (reportId <= 0 && tab == null) return;
     if (reportId > 0) selectedReportId = reportId;
     if ("reports".equals(tab) || reportId > 0) {
-      showTab(2, false);
-    } else if ("groups".equals(tab)) {
+      showTab(3, false);
+    } else if ("chats".equals(tab)) {
       showTab(1, false);
+    } else if ("groups".equals(tab)) {
+      showTab(2, false);
     } else if ("home".equals(tab)) {
       showTab(0, false);
     }
@@ -195,7 +198,7 @@ public class MainActivity extends Activity {
     tabsBar.setBackground(Ui.rounded(this, 50, 0xB3FFFFFF, 0xCCFFFFFF, 1));
     int tp = Ui.dp(this, 4);
     tabsBar.setPadding(tp, tp, tp, tp);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < tabViews.length; i++) {
       final int idx = i;
       TextView tv = Ui.text(this, TAB_TITLES[i], 12.5f, Ui.TEXT_SOFT, true);
       tv.setGravity(Gravity.CENTER);
@@ -234,7 +237,7 @@ public class MainActivity extends Activity {
   }
 
   private void showTab(int tab, boolean resetScroll) {
-    if (tab < 0 || tab > 3) tab = 0;
+    if (tab < 0 || tab >= TAB_TITLES.length) tab = 0;
     activeTab = tab;
     updateTabs();
     rebuildContent(tab);
@@ -251,8 +254,9 @@ public class MainActivity extends Activity {
     if (content == null) return;
     content.removeAllViews();
     if (tab == 0) buildHome();
-    else if (tab == 1) buildGroups();
-    else if (tab == 2) buildReports();
+    else if (tab == 1) buildChats();
+    else if (tab == 2) buildGroups();
+    else if (tab == 3) buildReports();
     else buildSettings();
   }
 
@@ -504,6 +508,200 @@ public class MainActivity extends Activity {
     return card;
   }
 
+  private void buildChats() {
+    Db db = Db.get(this);
+    List<Db.Group> convs = db.listConversations();
+
+    Db.Group current = null;
+    if (activeChatJid != null) {
+      for (Db.Group g : convs) {
+        if (activeChatJid.equals(g.jid)) {
+          current = g;
+          break;
+        }
+      }
+      if (current == null) activeChatJid = null;
+    }
+
+    if (current != null) {
+      buildChatThread(db, current);
+      return;
+    }
+
+    LinearLayout head = new LinearLayout(this);
+    head.setOrientation(LinearLayout.HORIZONTAL);
+    head.setGravity(Gravity.CENTER_VERTICAL);
+    head.addView(Ui.text(this, "المحادثات", 17f, Ui.TEXT, true),
+        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    head.addView(Ui.pill(this, convs.size() + " محادثة", Ui.EMERALD_SOFT, Ui.EMERALD));
+    content.addView(head, Ui.match());
+
+    if (convs.isEmpty()) {
+      LinearLayout empty = Ui.card(this);
+      empty.addView(Ui.text(this, "لا توجد رسائل محفوظة بعد", 15f, Ui.TEXT, true));
+      empty.addView(Ui.text(this,
+          "فعّل الوصول إلى الإشعارات واترك التطبيق يعمل؛ ستظهر هنا كل مجموعة تصل منها رسائل مع نص الرسائل.",
+          13f, Ui.MUTED, false), lpMatchTop(6));
+      content.addView(empty, lpMatchTop(12));
+      return;
+    }
+
+    content.addView(Ui.text(this, "اضغط على أي محادثة لعرض رسائلها المحفوظة.",
+        11.5f, Ui.MUTED, false), lpMatchTop(8));
+
+    for (int i = 0; i < convs.size(); i++) {
+      final Db.Group g = convs.get(i);
+      LinearLayout card = Ui.card(this);
+      LinearLayout row = new LinearLayout(this);
+      row.setOrientation(LinearLayout.HORIZONTAL);
+      row.setGravity(Gravity.CENTER_VERTICAL);
+
+      LinearLayout col = new LinearLayout(this);
+      col.setOrientation(LinearLayout.VERTICAL);
+      col.addView(Ui.text(this, g.name == null || g.name.isEmpty() ? g.jid : g.name, 14.5f, Ui.TEXT, true));
+      String preview = g.lastText == null ? "" : g.lastText.replaceAll("\\s+", " ").trim();
+      if (preview.length() > 90) preview = preview.substring(0, 90) + "…";
+      String sender = g.lastSender == null || g.lastSender.isEmpty() ? "" : g.lastSender + ": ";
+      if (!preview.isEmpty()) {
+        col.addView(Ui.text(this, sender + preview, 12f, Ui.MUTED, false), lpMatchTop(3));
+      }
+      col.addView(Ui.text(this, SchedulePlanner.formatDateTime(g.lastMessageAt), 10.5f, Ui.HINT, false), lpMatchTop(3));
+      LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+      colLp.setMargins(0, 0, Ui.dp(this, 8), 0);
+      row.addView(col, colLp);
+
+      LinearLayout end = new LinearLayout(this);
+      end.setOrientation(LinearLayout.VERTICAL);
+      end.setGravity(Gravity.CENTER_HORIZONTAL);
+      end.addView(Ui.pill(this, g.messageCount + " رسالة", Ui.MINT, Ui.EMERALD));
+      end.addView(Ui.text(this, "‹", 20f, Ui.EMERALD, true), lpMatchTop(2));
+      row.addView(end);
+      card.addView(row, Ui.match());
+      card.setOnClickListener(new View.OnClickListener() {
+        public void onClick(View v) {
+          activeChatJid = g.jid;
+          rebuildContent(1);
+          scroll.post(new Runnable() {
+            public void run() {
+              scroll.scrollTo(0, 0);
+            }
+          });
+        }
+      });
+      content.addView(card, lpMatchTop(10));
+    }
+  }
+
+  private void buildChatThread(Db db, Db.Group conv) {
+    final String jid = conv.jid;
+    List<Db.Message> messages = db.getGroupMessages(jid, 300);
+
+    LinearLayout head = new LinearLayout(this);
+    head.setOrientation(LinearLayout.HORIZONTAL);
+    head.setGravity(Gravity.CENTER_VERTICAL);
+    Button back = Ui.ghostButton(this, "‹ المحادثات");
+    back.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+    back.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
+    back.setOnClickListener(new View.OnClickListener() {
+      public void onClick(View v) {
+        activeChatJid = null;
+        rebuildContent(1);
+      }
+    });
+    head.addView(back, Ui.wrap());
+    LinearLayout titleCol = new LinearLayout(this);
+    titleCol.setOrientation(LinearLayout.VERTICAL);
+    titleCol.addView(Ui.text(this, conv.name == null || conv.name.isEmpty() ? jid : conv.name, 15f, Ui.TEXT, true));
+    titleCol.addView(Ui.text(this, messages.size() + " رسالة محفوظة · آخر رسالة "
+        + SchedulePlanner.formatDateTime(conv.lastMessageAt), 11f, Ui.MUTED, false), lpMatchTop(2));
+    LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    titleLp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 4), 0);
+    head.addView(titleCol, titleLp);
+    content.addView(head, Ui.match());
+
+    LinearLayout thread = new LinearLayout(this);
+    thread.setOrientation(LinearLayout.VERTICAL);
+    thread.setBackground(Ui.rounded(this, 20, 0xFFEEF4F0, Ui.BORDER, 1));
+    int p = Ui.dp(this, 10);
+    thread.setPadding(p, p, p, p);
+
+    String lastDay = "";
+    for (int i = 0; i < messages.size(); i++) {
+      Db.Message m = messages.get(i);
+      String day = SchedulePlanner.formatDate(m.timestamp);
+      if (!day.equals(lastDay)) {
+        lastDay = day;
+        TextView dayTv = Ui.text(this, day, 11.5f, Ui.EMERALD_DEEP, true);
+        dayTv.setBackground(Ui.rounded(this, 50, 0xFFDDE9E2, 0, 0));
+        dayTv.setPadding(Ui.dp(this, 12), Ui.dp(this, 3), Ui.dp(this, 12), Ui.dp(this, 3));
+        LinearLayout dayRow = new LinearLayout(this);
+        dayRow.setGravity(Gravity.CENTER_HORIZONTAL);
+        dayRow.addView(dayTv, Ui.wrap());
+        thread.addView(dayRow, lpMatchTop(i == 0 ? 2 : 10));
+      }
+      thread.addView(chatBubble(m), lpMatchTop(6));
+    }
+    if (messages.isEmpty()) {
+      thread.addView(Ui.text(this, "لا توجد رسائل محفوظة في هذه المحادثة.", 13f, Ui.MUTED, false));
+    }
+
+    content.addView(thread, lpMatchTop(12));
+    content.addView(Ui.text(this, "تُحفظ الرسائل أثناء عمل التطبيق فقط؛ لا يتم عرض سجل واتساب الكامل.",
+        11.5f, Ui.MUTED, false), lpMatchTop(10));
+  }
+
+  private View chatBubble(Db.Message m) {
+    LinearLayout row = new LinearLayout(this);
+    row.setOrientation(LinearLayout.HORIZONTAL);
+    row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+    row.setGravity(m.fromMe ? Gravity.END : Gravity.START);
+
+    LinearLayout bubble = new LinearLayout(this);
+    bubble.setOrientation(LinearLayout.VERTICAL);
+    bubble.setBackground(Ui.rounded(this, 16, m.fromMe ? Ui.MINT : Ui.WHITE,
+        m.fromMe ? 0xFFC9DBD1 : Ui.BORDER, 1));
+    int p = Ui.dp(this, 10);
+    bubble.setPadding(p, Ui.dp(this, 7), p, Ui.dp(this, 8));
+
+    LinearLayout meta = new LinearLayout(this);
+    meta.setOrientation(LinearLayout.HORIZONTAL);
+    meta.setGravity(Gravity.CENTER_VERTICAL);
+    String sender = m.fromMe ? "أنا" : (m.senderName == null || m.senderName.isEmpty() ? "عضو" : m.senderName);
+    TextView name = Ui.text(this, sender, 11.5f, Ui.EMERALD, true);
+    LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    nameLp.setMargins(0, 0, Ui.dp(this, 10), 0);
+    meta.addView(name, nameLp);
+    meta.addView(Ui.text(this, SchedulePlanner.formatClock(m.timestamp), 10.5f, Ui.MUTED, false));
+    bubble.addView(meta);
+
+    TextView body = Ui.text(this, m.text == null ? "" : m.text, 13.5f, Ui.TEXT_SOFT, false);
+    body.setTextIsSelectable(true);
+    bubble.addView(body, lpMatchTop(3));
+
+    if (m.mediaType != null && !m.mediaType.isEmpty()) {
+      TextView media = Ui.text(this, mediaLabel(m.mediaType), 10.5f, Ui.GOLD_TEXT, true);
+      media.setBackground(Ui.rounded(this, 50, Ui.GOLD_SOFT, 0, 0));
+      media.setPadding(Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2));
+      bubble.addView(media, lpMatchTop(4));
+    }
+
+    LinearLayout.LayoutParams bubbleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT);
+    row.addView(bubble, bubbleLp);
+    return row;
+  }
+
+  private String mediaLabel(String type) {
+    if ("image".equals(type)) return "صورة";
+    if ("video".equals(type)) return "فيديو";
+    if ("audio".equals(type)) return "رسالة صوتية";
+    if ("sticker".equals(type)) return "ملصق";
+    if ("document".equals(type)) return "ملف";
+    if ("location".equals(type)) return "موقع";
+    if ("contact".equals(type)) return "جهة اتصال";
+    return type;
+  }
+
   private void buildGroups() {
     List<Db.Group> groups = Db.get(this).listGroups();
     LinearLayout head = new LinearLayout(this);
@@ -525,7 +723,7 @@ public class MainActivity extends Activity {
     }
 
     for (int i = 0; i < groups.size(); i++) {
-      Db.Group g = groups.get(i);
+      final Db.Group g = groups.get(i);
       LinearLayout card = Ui.card(this);
       LinearLayout row = new LinearLayout(this);
       row.setOrientation(LinearLayout.HORIZONTAL);
@@ -540,8 +738,21 @@ public class MainActivity extends Activity {
       LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
       colLp.setMargins(0, 0, Ui.dp(this, 8), 0);
       row.addView(col, colLp);
-      row.addView(Ui.pill(this, g.messageCount + " رسالة", Ui.GOLD_SOFT, Ui.GOLD_TEXT));
+      LinearLayout end = new LinearLayout(this);
+      end.setOrientation(LinearLayout.VERTICAL);
+      end.setGravity(Gravity.CENTER_HORIZONTAL);
+      end.addView(Ui.pill(this, g.messageCount + " رسالة", Ui.GOLD_SOFT, Ui.GOLD_TEXT));
+      if (g.messageCount > 0) end.addView(Ui.text(this, "‹", 20f, Ui.EMERALD, true), lpMatchTop(2));
+      row.addView(end);
       card.addView(row, Ui.match());
+      if (g.messageCount > 0) {
+        card.setOnClickListener(new View.OnClickListener() {
+          public void onClick(View v) {
+            activeChatJid = g.jid;
+            showTab(1, true);
+          }
+        });
+      }
       content.addView(card, lpMatchTop(10));
     }
   }
@@ -655,7 +866,7 @@ public class MainActivity extends Activity {
           runOnUiThread(new Runnable() {
             public void run() {
               selectedReportId = res.reportId;
-              rebuildContent(2);
+              rebuildContent(3);
               Toast.makeText(MainActivity.this, "تم إنشاء التقرير", Toast.LENGTH_SHORT).show();
             }
           });
@@ -977,7 +1188,7 @@ public class MainActivity extends Activity {
             selectedReportId = -1;
             currentMarkdown = "";
             Toast.makeText(MainActivity.this, "تم حذف البيانات", Toast.LENGTH_SHORT).show();
-            if (activeTab != 3) rebuildContent(activeTab);
+            if (activeTab != 4) rebuildContent(activeTab);
           }
         })
         .show();

@@ -74,6 +74,8 @@ public class Db extends SQLiteOpenHelper {
     public String name;
     public int messageCount;
     public long lastMessageAt;
+    public String lastText;
+    public String lastSender;
   }
 
   public static class ReportRow {
@@ -190,6 +192,62 @@ public class Db extends SQLiteOpenHelper {
       map.put(g.jid, (g.name == null || g.name.isEmpty()) ? g.jid : g.name);
     }
     return map;
+  }
+
+  public List<Group> listConversations() {
+    List<Group> out = new ArrayList<Group>();
+    Cursor c = getReadableDatabase().rawQuery(
+        "SELECT m.group_jid, "
+            + "COALESCE(NULLIF((SELECT g.name FROM groups g WHERE g.jid = m.group_jid), ''), MAX(m.group_name), m.group_jid) AS name, "
+            + "COUNT(*) AS cnt, MAX(m.timestamp) AS last_at, "
+            + "(SELECT x.text FROM messages x WHERE x.group_jid = m.group_jid ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1), "
+            + "(SELECT x.sender_name FROM messages x WHERE x.group_jid = m.group_jid ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) "
+            + "FROM messages m GROUP BY m.group_jid ORDER BY last_at DESC",
+        null);
+    try {
+      while (c.moveToNext()) {
+        Group g = new Group();
+        g.jid = c.getString(0);
+        g.name = c.getString(1);
+        g.messageCount = c.getInt(2);
+        g.lastMessageAt = c.isNull(3) ? 0 : c.getLong(3);
+        g.lastText = c.getString(4);
+        g.lastSender = c.getString(5);
+        out.add(g);
+      }
+    } finally {
+      c.close();
+    }
+    return out;
+  }
+
+  public List<Message> getGroupMessages(String jid, int limit) {
+    List<Message> out = new ArrayList<Message>();
+    if (jid == null || jid.isEmpty()) return out;
+    int max = Math.min(1000, Math.max(1, limit));
+    Cursor c = getReadableDatabase().rawQuery(
+        "SELECT id, group_jid, group_name, sender_jid, sender_name, text, media_type, timestamp, from_me "
+            + "FROM messages WHERE group_jid = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?",
+        new String[] { jid, String.valueOf(max) });
+    try {
+      while (c.moveToNext()) {
+        Message m = new Message();
+        m.id = c.getString(0);
+        m.groupJid = c.getString(1);
+        m.groupName = c.getString(2);
+        m.senderJid = c.getString(3);
+        m.senderName = c.getString(4);
+        m.text = c.getString(5);
+        m.mediaType = c.getString(6);
+        m.timestamp = c.getLong(7);
+        m.fromMe = c.getInt(8) != 0;
+        out.add(m);
+      }
+    } finally {
+      c.close();
+    }
+    Collections.reverse(out);
+    return out;
   }
 
   public List<Message> getMessages(long start, long end, List<String> groupJids) {

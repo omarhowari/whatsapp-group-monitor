@@ -113,6 +113,32 @@ export function getGroupNameMap() {
   return map;
 }
 
+export function listConversations() {
+  return getDb().prepare(`
+    SELECT m.group_jid AS jid,
+           COALESCE((SELECT g.name FROM groups g WHERE g.jid = m.group_jid AND g.name IS NOT NULL AND g.name <> ''),
+                    MAX(m.group_name), m.group_jid) AS name,
+           COUNT(*) AS message_count,
+           MAX(m.timestamp) AS last_message_at,
+           (SELECT x.text FROM messages x WHERE x.group_jid = m.group_jid ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) AS last_text,
+           (SELECT x.sender_name FROM messages x WHERE x.group_jid = m.group_jid ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) AS last_sender
+    FROM messages m
+    GROUP BY m.group_jid
+    ORDER BY last_message_at DESC
+  `).all();
+}
+
+export function getConversationMessages(jid, limit = 300) {
+  if (!jid) return [];
+  const max = Math.min(1000, Math.max(1, Number(limit) || 300));
+  const rows = getDb().prepare(`
+    SELECT id, group_jid, group_name, sender_jid, sender_name, text, media_type, timestamp, from_me
+    FROM messages WHERE group_jid = ?
+    ORDER BY timestamp DESC, rowid DESC LIMIT ?
+  `).all(String(jid), max);
+  return rows.reverse();
+}
+
 export function getMessages({ start, end, groupJids }) {
   if (Array.isArray(groupJids) && groupJids.length === 0) return [];
   const conn = getDb();

@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('wgm', {
   saveConfig: (cfg) => ipcRenderer.invoke('config:save', cfg),
   generateReport: (opts) => ipcRenderer.invoke('report:generate', opts),
   getReport: (id) => ipcRenderer.invoke('report:get', id),
+  getChatMessages: (jid) => ipcRenderer.invoke('chats:get', jid),
   openReportsFolder: () => ipcRenderer.invoke('report:open-folder'),
   openReportFile: (filePath) => ipcRenderer.invoke('report:open-file', filePath),
   openDataFolder: () => ipcRenderer.invoke('app:open-data-folder'),
