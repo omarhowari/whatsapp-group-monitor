@@ -22,7 +22,7 @@ public class Db extends SQLiteOpenHelper {
   }
 
   private Db(Context ctx) {
-    super(ctx, "wgm.db", null, 1);
+    super(ctx, "wgm.db", null, 2);
   }
 
   @Override
@@ -55,7 +55,13 @@ public class Db extends SQLiteOpenHelper {
   }
 
   @Override
-  public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {}
+  public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+    if (oldVersion < 2) {
+      // Legacy builds stored individual chats as groups from notifications; start clean.
+      db.execSQL("DELETE FROM messages");
+      db.execSQL("DELETE FROM groups");
+    }
+  }
 
   public static class Message {
     public String id;

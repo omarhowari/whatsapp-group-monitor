@@ -1,9 +1,12 @@
 package com.wgmonitor.app;
 
 import android.app.Notification;
+import android.app.Person;
 import android.content.ComponentName;
 import android.content.Context;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Parcelable;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
@@ -35,12 +38,12 @@ public class WaNotifyListener extends NotificationListenerService {
           : (titleExtra != null ? titleExtra.toString() : null));
       if (group == null) return;
 
-      final List<String[]> parsed = extractMessages(extras);
+      final List<String[]> parsed = extractMessages(extras, group);
       if (parsed.isEmpty()) return;
 
       long postTime = sbn.getPostTime();
       final long ts = postTime > 0 ? postTime : System.currentTimeMillis();
-      final String jid = "notify:" + group;
+      final String jid = "group:" + group;
       final Context app = getApplicationContext();
 
       SAVE_EXEC.execute(new Runnable() {
@@ -106,7 +109,9 @@ public class WaNotifyListener extends NotificationListenerService {
     return t.isEmpty() ? null : t;
   }
 
-  private static List<String[]> extractMessages(Bundle extras) {
+  private static List<String[]> extractMessages(Bundle extras, String title) {
+    List<String[]> style = extractMessagingStyle(extras);
+    if (!style.isEmpty()) return filterGroupMessages(style, title);
     List<String> lines = new ArrayList<String>();
     CharSequence big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
     if (big != null && big.toString().trim().length() > 0) {
@@ -126,7 +131,63 @@ public class WaNotifyListener extends NotificationListenerService {
         out = parseLines(alt);
       }
     }
+    return filterGroupMessages(out, title);
+  }
+
+  @SuppressWarnings("deprecation")
+  private static List<String[]> extractMessagingStyle(Bundle extras) {
+    List<String[]> out = new ArrayList<String[]>();
+    Parcelable[] raw;
+    try {
+      raw = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+    } catch (Exception e) {
+      return out;
+    }
+    if (raw == null) return out;
+    for (Parcelable p : raw) {
+      if (!(p instanceof Bundle)) continue;
+      Bundle mb = (Bundle) p;
+      CharSequence textCs = mb.getCharSequence("text");
+      if (textCs == null) continue;
+      String text = textCs.toString().trim();
+      if (text.isEmpty()) continue;
+      String sender = null;
+      try {
+        if (Build.VERSION.SDK_INT >= 28) {
+          Object sp = mb.getParcelable("sender_person");
+          if (sp instanceof Person) {
+            CharSequence nm = ((Person) sp).getName();
+            if (nm != null) sender = nm.toString();
+          }
+        }
+        if (sender == null || sender.trim().isEmpty()) {
+          CharSequence sc = mb.getCharSequence("sender");
+          if (sc != null) sender = sc.toString();
+        }
+      } catch (Exception ignored) {}
+      if (sender == null || sender.trim().isEmpty()) continue;
+      out.add(new String[] { sender.trim(), text });
+    }
     return out;
+  }
+
+  static List<String[]> filterGroupMessages(List<String[]> items, String title) {
+    List<String[]> out = new ArrayList<String[]>();
+    String t = norm(title);
+    for (String[] pair : items) {
+      if (pair == null || pair.length < 2) continue;
+      String sender = norm(pair[0]);
+      if (sender.isEmpty()) continue;
+      if (sender.equals(t)) continue;
+      if (sender.equals("أنت") || sender.equalsIgnoreCase("you")) continue;
+      out.add(pair);
+    }
+    return out;
+  }
+
+  private static String norm(String s) {
+    if (s == null) return "";
+    return s.replace('‏', ' ').replace('‎', ' ').trim().replaceAll(" +", " ");
   }
 
   private static void addLines(List<String> out, String block) {
