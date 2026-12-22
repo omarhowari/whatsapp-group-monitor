@@ -23,7 +23,7 @@ const appPaths = await packager({
   icon: path.join(ROOT, 'desktop', 'assets', 'icon.ico'),
   extraResource: [path.join(ROOT, 'config.json')],
   ignore: [
-    /^\/(data|auth|reports|release|release-tmp|\.demo|\.smoke|\.git|android|scripts|node_modules\/\.cache)(\/|$)/,
+    /^\/(data|auth|reports|release|release-tmp[^/]*|\.demo|\.smoke|\.git|android|scripts|node_modules\/\.cache)(\/|$)/,
     /^\/desktop\/scripts(\/|$)/,
     /^\/\.env$/,
     /^\/README\.md$/,
