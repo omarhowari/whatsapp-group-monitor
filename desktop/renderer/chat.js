@@ -15,7 +15,10 @@ const state = {
   data: null,
   query: '',
   toastTimer: null,
-  firstRender: true
+  firstRender: true,
+  summary: null,
+  summaryLoading: false,
+  summaryError: ''
 };
 
 function esc(value) {
@@ -154,6 +157,144 @@ function render() {
   state.firstRender = false;
 }
 
+function renderSummary() {
+  const box = $('chat-summary');
+  const btn = $('btn-summary');
+  if (!box) return;
+  if (btn) {
+    btn.disabled = state.summaryLoading;
+    btn.textContent = state.summaryLoading ? 'جارٍ التلخيص…' : state.summary ? 'إعادة تلخيص' : 'تلخيص المحادثة';
+  }
+  if (state.summaryLoading) {
+    box.hidden = false;
+    box.innerHTML = `<div class="chat-summary-head"><h2>ملخص المحادثة</h2></div><p class="chat-summary-loading">جارٍ قراءة الرسائل وتلخيص المحادثة…</p>`;
+    return;
+  }
+  if (state.summaryError) {
+    box.hidden = false;
+    box.innerHTML =
+      `<div class="chat-summary-head"><h2>ملخص المحادثة</h2></div>` +
+      `<p class="chat-summary-error">${esc(state.summaryError)}</p>`;
+    return;
+  }
+  const res = state.summary;
+  if (!res) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  if (!res.ok) {
+    box.hidden = false;
+    box.innerHTML =
+      `<div class="chat-summary-head"><h2>ملخص المحادثة</h2></div>` +
+      `<p class="chat-summary-error">${esc(res.error || 'تعذر توليد الملخص.')}</p>`;
+    return;
+  }
+  const a = res.analysis || {};
+  const provider = a.provider === 'llm'
+    ? `<span class="chat-summary-badge llm">ذكاء اصطناعي${a.model ? ` · ${esc(a.model)}` : ''}</span>`
+    : '<span class="chat-summary-badge">تحليل محلي</span>';
+  const topics = Array.isArray(a.topics) && a.topics.length
+    ? `<div class="chat-summary-topics"><span class="chat-summary-label">الموضوعات الأبرز:</span>${a.topics
+        .map((t) => `<span class="chat-summary-topic">${esc(t)}</span>`)
+        .join('')}</div>`
+    : '';
+  const stats = a.stats || {};
+  const statsLine =
+    `<div class="chat-summary-stats">` +
+    `<span><strong>${fmtNumber(stats.total ?? res.messageCount)}</strong> رسالة</span>` +
+    `<span><strong>${fmtNumber(stats.participants ?? 0)}</strong> مشارك</span>` +
+    `<span><strong>${fmtNumber(stats.mediaCount ?? 0)}</strong> مرفق</span>` +
+    `<span>${esc(res.windowLabel || '')}</span>` +
+    `</div>`;
+  const highlights = Array.isArray(a.highlights) && a.highlights.length
+    ? `<div class="chat-summary-block"><h3>أبرز النقاط والقرارات</h3><ul>${a.highlights
+        .map((h) => `<li>${esc(h)}</li>`)
+        .join('')}</ul></div>`
+    : '';
+  const problems = Array.isArray(a.problems) && a.problems.length
+    ? `<div class="chat-summary-block"><h3>المشاكل والصعوبات</h3>${a.problems
+        .map((pr) => {
+          const quotes = Array.isArray(pr.quotes) && pr.quotes.length
+            ? `<div class="chat-summary-quotes">${pr.quotes.map((q) => `<blockquote>${esc(q)}</blockquote>`).join('')}</div>`
+            : '';
+          return (
+            `<div class="chat-summary-problem">` +
+            `<strong>${esc(pr.title || 'موضوع')}</strong>` +
+            (pr.details ? `<p>${esc(pr.details)}</p>` : '') +
+            quotes +
+            (pr.suggestion ? `<p class="chat-summary-suggestion">الاقتراح: ${esc(pr.suggestion)}</p>` : '') +
+            `</div>`
+          );
+        })
+        .join('')}</div>`
+    : '';
+  const questions = Array.isArray(a.openQuestions) && a.openQuestions.length
+    ? `<div class="chat-summary-block"><h3>أسئلة وطلبات تحتاج متابعة</h3><ul>${a.openQuestions
+        .map((q) => `<li>${esc(q)}</li>`)
+        .join('')}</ul></div>`
+    : '';
+  const note = a.llmError
+    ? `<p class="chat-summary-note">تعذر التحليل بالذكاء الاصطناعي (${esc(a.llmError)})، وتم استخدام التحليل المحلي.</p>`
+    : '';
+  box.hidden = false;
+  box.innerHTML =
+    `<div class="chat-summary-head">` +
+    `<div class="chat-summary-title"><h2>ملخص المحادثة</h2>${provider}</div>` +
+    `<button id="btn-copy-summary" class="btn btn-ghost btn-small">نسخ الملخص</button>` +
+    `</div>` +
+    `<p class="chat-summary-text">${esc(a.summary || '')}</p>` +
+    topics +
+    statsLine +
+    note +
+    highlights +
+    problems +
+    questions;
+}
+
+async function loadSummary(force) {
+  if (state.summaryLoading) return;
+  if (!force && state.summary && state.summary.ok) return;
+  state.summaryLoading = true;
+  state.summaryError = '';
+  renderSummary();
+  try {
+    const res = await window.wgmChat.summarize(state.jid);
+    state.summary = res || { ok: false, error: 'تعذر توليد الملخص.' };
+    if (force && state.summary.ok) toast('تم تحديث الملخص');
+  } catch (err) {
+    state.summaryError = `تعذر توليد الملخص: ${err?.message || err}`;
+  }
+  state.summaryLoading = false;
+  renderSummary();
+}
+
+function summaryText() {
+  const res = state.summary;
+  if (!res || !res.ok) return '';
+  const a = res.analysis || {};
+  const lines = [`ملخص محادثة: ${state.data?.name || state.jid}`, ''];
+  if (a.summary) lines.push(a.summary, '');
+  if (Array.isArray(a.topics) && a.topics.length) lines.push(`الموضوعات الأبرز: ${a.topics.join('، ')}`, '');
+  if (Array.isArray(a.highlights) && a.highlights.length) {
+    lines.push('أبرز النقاط والقرارات:');
+    for (const h of a.highlights) lines.push(`- ${h}`);
+    lines.push('');
+  }
+  if (Array.isArray(a.problems) && a.problems.length) {
+    lines.push('المشاكل والصعوبات:');
+    for (const p of a.problems) {
+      lines.push(`- ${p.title}${p.details ? `: ${p.details}` : ''}${p.suggestion ? ` — الاقتراح: ${p.suggestion}` : ''}`);
+    }
+    lines.push('');
+  }
+  if (Array.isArray(a.openQuestions) && a.openQuestions.length) {
+    lines.push('أسئلة وطلبات تحتاج متابعة:');
+    for (const q of a.openQuestions) lines.push(`- ${q}`);
+  }
+  return lines.join('\n').trim();
+}
+
 async function load(silent) {
   try {
     const data = await window.wgmChat.getChat(state.jid);
@@ -164,7 +305,10 @@ async function load(silent) {
     }
     state.data = data;
     render();
-    if (!silent) toast('تم تحديث الرسائل');
+    if (!silent) {
+      toast('تم تحديث الرسائل');
+      loadSummary(false);
+    }
   } catch (err) {
     $('chat-messages').innerHTML = `<div class="empty">تعذر تحميل الرسائل: ${esc(err?.message || err)}</div>`;
   }
@@ -184,7 +328,17 @@ function copyAll() {
 
 function bind() {
   $('btn-refresh').addEventListener('click', () => load(false));
+  $('btn-summary').addEventListener('click', () => loadSummary(true));
   $('btn-copy-all').addEventListener('click', copyAll);
+  $('chat-summary').addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'btn-copy-summary') {
+      const text = summaryText();
+      if (text) {
+        window.wgmChat.copyText(text);
+        toast('تم نسخ الملخص');
+      }
+    }
+  });
   $('chat-search').addEventListener('input', (e) => {
     state.query = e.target.value || '';
     render();

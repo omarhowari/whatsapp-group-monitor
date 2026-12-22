@@ -440,6 +440,22 @@ function registerIpc() {
 
   ipcMain.handle('chat:get', (_e, jid) => readChatPayload(jid));
 
+  ipcMain.handle('chat:summarize', async (_e, jid) => {
+    const target = String(jid || '');
+    if (!target || !target.endsWith('@g.us')) return { ok: false, error: 'مجموعة غير صالحة' };
+    try {
+      const conv = mods.db.listConversations().find((c) => c.jid === target);
+      return await mods.reporter.generateGroupSummary({
+        jid: target,
+        name: conv?.name || '',
+        limit: 500,
+        cfg: mods.config.loadConfig()
+      });
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  });
+
   ipcMain.handle('report:open-folder', async () => {
     await shell.openPath(process.env.WGM_REPORTS_DIR);
     return true;

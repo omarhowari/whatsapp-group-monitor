@@ -234,5 +234,15 @@ public class AndroidLogicTest {
     check("isQuestion detects Arabic mark", Analyzer.isQuestion("هل هذا صحيح؟"));
     check("isQuestion detects ascii mark", Analyzer.isQuestion("is it ok?"));
     check("isQuestion false on statement", !Analyzer.isQuestion("تم الإنجاز"));
+
+    List<Analyzer.Msg> topicMsgs = new ArrayList<Analyzer.Msg>();
+    topicMsgs.add(m("أحمد", team, "تم تجهيز الميزانية للمشروع الجديد", null, base));
+    topicMsgs.add(m("سارة", team, "الميزانية تحتاج مراجعة قبل المشروع", null, base + 60000));
+    topicMsgs.add(m("عمر", team, "المشروع يسير بشكل جيد", null, base + 120000));
+    topicMsgs.add(m("ليلى", team, "سأراجع الميزانية اليوم", null, base + 180000));
+    List<String> topics = Analyzer.extractTopics(topicMsgs, 3);
+    check("extractTopics returns repeated keywords", topics.size() >= 2 && topics.get(0).startsWith("الميزانية"));
+    check("extractTopics formats repeated count", topics.get(0).contains("(") && topics.get(0).contains(")"));
+    check("heuristic includes topics", !Analyzer.heuristic(topicMsgs, "آخر 4 رسائل", groupNames).topics.isEmpty());
   }
 }

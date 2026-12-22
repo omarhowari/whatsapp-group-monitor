@@ -273,6 +273,50 @@ public final class Reporter {
     return res;
   }
 
+  public static Analyzer.Result summarizeGroup(Context ctx, String jid) throws Exception {
+    if (jid == null || jid.trim().isEmpty()) return null;
+    Context app = ctx.getApplicationContext();
+    Db db = Db.get(app);
+    Prefs prefs = Prefs.get(app);
+    List<Db.Message> rows = db.getGroupMessages(jid, 500);
+    if (rows.isEmpty()) return null;
+
+    Map<String, String> groupNames = db.groupNameMap();
+    List<Analyzer.Msg> messages = new ArrayList<Analyzer.Msg>();
+    for (Db.Message dm : rows) {
+      Analyzer.Msg m = new Analyzer.Msg();
+      m.id = dm.id;
+      m.groupJid = dm.groupJid;
+      m.groupName = dm.groupName;
+      m.senderName = dm.senderName;
+      m.text = dm.text;
+      m.mediaType = dm.mediaType;
+      m.timestamp = dm.timestamp;
+      m.fromMe = dm.fromMe;
+      messages.add(m);
+    }
+    long start = messages.get(0).timestamp;
+    long end = messages.get(messages.size() - 1).timestamp;
+    String label = "آخر " + messages.size() + " رسالة";
+
+    Analyzer.Result llmResult = null;
+    String llmError = null;
+    try {
+      llmResult = LlmClient.analyze(messages, label, start, end, groupNames,
+          prefs.llmEnabled(), prefs.llmBaseUrl(), prefs.llmApiKey(), prefs.llmModel());
+    } catch (Exception e) {
+      llmError = e.getMessage() != null ? e.getMessage() : e.toString();
+    }
+    if (llmResult != null) {
+      llmResult.stats = Analyzer.computeStats(messages, groupNames);
+      if (llmResult.topics == null || llmResult.topics.isEmpty()) llmResult.topics = Analyzer.extractTopics(messages, 6);
+      return llmResult;
+    }
+    Analyzer.Result res = Analyzer.heuristic(messages, label, groupNames);
+    res.llmError = llmError;
+    return res;
+  }
+
   public static void checkDue(Context ctx) {
     synchronized (DUE_LOCK) {
       Context app = ctx.getApplicationContext();

@@ -58,6 +58,11 @@ public class MainActivity extends Activity {
   private int activeTab = 0;
   private long selectedReportId = -1;
   private String activeChatJid = null;
+  private String activeSummaryJid = null;
+  private Analyzer.Result activeSummary = null;
+  private boolean summaryLoading = false;
+  private String summaryError = null;
+  private int summarySeq = 0;
   private String currentMarkdown = "";
   private UpdateChecker.Info updateInfo;
   private boolean updateChecking = false;
@@ -710,6 +715,12 @@ public class MainActivity extends Activity {
       card.setOnClickListener(new View.OnClickListener() {
         public void onClick(View v) {
           activeChatJid = g.jid;
+          if (activeSummaryJid == null || !activeSummaryJid.equals(g.jid)) {
+            activeSummaryJid = g.jid;
+            activeSummary = null;
+            summaryError = null;
+            summaryLoading = false;
+          }
           rebuildContent(1);
           scroll.post(new Runnable() {
             public void run() {
@@ -749,6 +760,9 @@ public class MainActivity extends Activity {
     head.addView(titleCol, titleLp);
     content.addView(head, Ui.match());
 
+    if (!messages.isEmpty()) ensureGroupSummary(jid);
+    content.addView(buildSummaryCard(conv, messages.size()), lpMatchTop(12));
+
     LinearLayout thread = new LinearLayout(this);
     thread.setOrientation(LinearLayout.VERTICAL);
     thread.setBackground(Ui.rounded(this, 20, 0xFFEEF4F0, Ui.BORDER, 1));
@@ -778,6 +792,197 @@ public class MainActivity extends Activity {
     content.addView(thread, lpMatchTop(12));
     content.addView(Ui.text(this, "تُحفظ الرسائل أثناء عمل التطبيق فقط؛ لا يتم عرض سجل واتساب الكامل.",
         11.5f, Ui.MUTED, false), lpMatchTop(10));
+  }
+
+  private void ensureGroupSummary(final String jid) {
+    if (jid == null || jid.isEmpty()) return;
+    if (jid.equals(activeSummaryJid) && (summaryLoading || activeSummary != null || summaryError != null)) return;
+    startGroupSummary(jid);
+  }
+
+  private void startGroupSummary(final String jid) {
+    if (jid == null || jid.isEmpty()) return;
+    activeSummaryJid = jid;
+    activeSummary = null;
+    summaryError = null;
+    summaryLoading = true;
+    final int seq = ++summarySeq;
+    final Context app = getApplicationContext();
+    new Thread(new Runnable() {
+      public void run() {
+        Analyzer.Result res = null;
+        String err = null;
+        try {
+          res = Reporter.summarizeGroup(app, jid);
+          if (res == null) err = "لا توجد رسائل محفوظة في هذه المجموعة بعد. اترك التطبيق يعمل ليستقبل الرسائل ثم أعد المحاولة.";
+        } catch (Exception e) {
+          err = e.getMessage() != null ? e.getMessage() : e.toString();
+        }
+        final Analyzer.Result fres = res;
+        final String ferr = err;
+        runOnUiThread(new Runnable() {
+          public void run() {
+            if (seq != summarySeq || activeSummaryJid == null || !activeSummaryJid.equals(jid)) return;
+            summaryLoading = false;
+            activeSummary = fres;
+            summaryError = ferr;
+            if (activeChatJid != null && activeChatJid.equals(jid) && activeTab == 1) rebuildContent(1);
+          }
+        });
+      }
+    }).start();
+  }
+
+  private void addSummaryBullets(LinearLayout parent, String title, List<String> items) {
+    if (items == null || items.isEmpty()) return;
+    parent.addView(Ui.text(this, title, 12.5f, 0xFFF0D48A, true), lpMatchTop(10));
+    for (String item : items) {
+      if (item == null || item.trim().isEmpty()) continue;
+      TextView tv = Ui.text(this, "• " + item, 12.5f, 0xFFEEF8F4, false);
+      tv.setLineSpacing(Ui.dp(this, 2), 1f);
+      parent.addView(tv, lpMatchTop(4));
+    }
+  }
+
+  private View buildSummaryCard(final Db.Group conv, final int messageCount) {
+    final String jid = conv.jid;
+    boolean active = activeSummaryJid != null && activeSummaryJid.equals(jid);
+    int p = Ui.dp(this, 16);
+
+    if (active && summaryLoading) {
+      LinearLayout card = new LinearLayout(this);
+      card.setOrientation(LinearLayout.VERTICAL);
+      card.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+      card.setBackground(Ui.gradient(this, 20, 0xFF0E6B53, 0xFF0B3C31));
+      card.setPadding(p, p, p, p);
+      card.addView(Ui.text(this, "ملخص المحادثة", 15.5f, Ui.WHITE, true));
+      card.addView(Ui.text(this, "جارٍ قراءة الرسائل وتلخيص المحادثة…", 12.5f, 0xFFD7E6E1, false), lpMatchTop(6));
+      return card;
+    }
+
+    if (active && activeSummary != null) {
+      final Analyzer.Result a = activeSummary;
+      LinearLayout card = new LinearLayout(this);
+      card.setOrientation(LinearLayout.VERTICAL);
+      card.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+      card.setBackground(Ui.gradient(this, 20, 0xFF0E6B53, 0xFF0B3C31));
+      card.setPadding(p, p, p, p);
+
+      LinearLayout headRow = new LinearLayout(this);
+      headRow.setOrientation(LinearLayout.HORIZONTAL);
+      headRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+      headRow.setGravity(Gravity.CENTER_VERTICAL);
+      TextView headTitle = Ui.text(this, "ملخص المحادثة", 15.5f, Ui.WHITE, true);
+      LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+      headRow.addView(headTitle, titleLp);
+      boolean isLlm = "llm".equals(a.provider);
+      String badgeText = isLlm ? ("ذكاء اصطناعي" + (a.model != null && !a.model.isEmpty() ? " · " + a.model : "")) : "تحليل محلي";
+      TextView badge = Ui.text(this, badgeText, 10.5f, isLlm ? 0xFF4A3606 : 0xFFE7F5EF, true);
+      badge.setBackground(Ui.rounded(this, 50, isLlm ? 0xFFF0D48A : 0x33FFFFFF, 0, 0));
+      badge.setPadding(Ui.dp(this, 9), Ui.dp(this, 3), Ui.dp(this, 9), Ui.dp(this, 3));
+      headRow.addView(badge, Ui.wrap());
+      card.addView(headRow, Ui.match());
+
+      TextView sumTv = Ui.text(this, a.summary == null ? "" : a.summary, 13.5f, 0xFFF2FAF7, false);
+      sumTv.setTextIsSelectable(true);
+      sumTv.setLineSpacing(Ui.dp(this, 3), 1f);
+      card.addView(sumTv, lpMatchTop(9));
+
+      if (a.topics != null && !a.topics.isEmpty()) {
+        StringBuilder tb = new StringBuilder("الموضوعات الأبرز: ");
+        for (int i = 0; i < a.topics.size(); i++) {
+          if (i > 0) tb.append("، ");
+          tb.append(a.topics.get(i));
+        }
+        card.addView(Ui.text(this, tb.toString(), 11.5f, 0xFFCFE5DD, false), lpMatchTop(7));
+      }
+
+      Analyzer.Stats st = a.stats;
+      if (st != null) {
+        int total = st.total > 0 ? st.total : messageCount;
+        card.addView(Ui.text(this, total + " رسالة · " + st.participants + " مشارك · " + st.mediaCount + " مرفق",
+            11.5f, 0xFFD7E6E1, false), lpMatchTop(6));
+      }
+
+      if (a.llmError != null && !a.llmError.isEmpty()) {
+        card.addView(Ui.text(this, "تعذر التحليل بالذكاء الاصطناعي (" + a.llmError + ")، وتم استخدام التحليل المحلي.",
+            11f, 0xFFD7E6E1, false), lpMatchTop(6));
+      }
+
+      addSummaryBullets(card, "أبرز النقاط والقرارات", a.highlights);
+
+      if (a.problems != null && !a.problems.isEmpty()) {
+        card.addView(Ui.text(this, "المشاكل والصعوبات", 12.5f, 0xFFF0D48A, true), lpMatchTop(10));
+        for (Analyzer.Problem pr : a.problems) {
+          LinearLayout pb = new LinearLayout(this);
+          pb.setOrientation(LinearLayout.VERTICAL);
+          pb.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+          pb.setBackground(Ui.rounded(this, 12, 0x1FFFFFFF, 0x33FFFFFF, 1));
+          int pp = Ui.dp(this, 10);
+          pb.setPadding(pp, pp, pp, pp);
+          pb.addView(Ui.text(this, pr.title == null ? "موضوع" : pr.title, 12.5f, Ui.WHITE, true));
+          if (pr.details != null && !pr.details.isEmpty()) {
+            pb.addView(Ui.text(this, pr.details, 12f, 0xFFE5F2ED, false), lpMatchTop(3));
+          }
+          if (pr.quotes != null && !pr.quotes.isEmpty()) {
+            pb.addView(Ui.text(this, pr.quotes.get(0), 11.5f, 0xFFE6F2EE, false), lpMatchTop(3));
+          }
+          if (pr.suggestion != null && !pr.suggestion.isEmpty()) {
+            pb.addView(Ui.text(this, "الاقتراح: " + pr.suggestion, 11.5f, 0xFFF7E6B5, false), lpMatchTop(3));
+          }
+          card.addView(pb, lpMatchTop(6));
+        }
+      }
+
+      addSummaryBullets(card, "أسئلة وطلبات تحتاج متابعة", a.openQuestions);
+
+      Button retry = Ui.ghostButton(this, "إعادة تلخيص");
+      retry.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+      retry.setOnClickListener(new View.OnClickListener() {
+        public void onClick(View v) {
+          startGroupSummary(jid);
+          rebuildContent(1);
+        }
+      });
+      card.addView(retry, lpMatchTop(12));
+      return card;
+    }
+
+    if (active && summaryError != null) {
+      LinearLayout card = Ui.card(this);
+      card.addView(Ui.text(this, "ملخص المحادثة", 15f, Ui.TEXT, true));
+      card.addView(Ui.text(this, summaryError, 12.5f, 0xFFB23A2E, false), lpMatchTop(6));
+      Button retry = Ui.ghostButton(this, "إعادة المحاولة");
+      retry.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+      retry.setOnClickListener(new View.OnClickListener() {
+        public void onClick(View v) {
+          startGroupSummary(jid);
+          rebuildContent(1);
+        }
+      });
+      card.addView(retry, lpMatchTop(10));
+      return card;
+    }
+
+    LinearLayout card = Ui.card(this);
+    card.addView(Ui.text(this, "ملخص المحادثة", 15f, Ui.TEXT, true));
+    if (messageCount <= 0) {
+      card.addView(Ui.text(this, "لا توجد رسائل محفوظة في هذه المجموعة بعد. اترك التطبيق يعمل ليستقبل الرسائل ثم أعد المحاولة.",
+          12.5f, Ui.MUTED, false), lpMatchTop(6));
+    } else {
+      card.addView(Ui.text(this, "احصل على ملخص ذكي لرسائل هذه المجموعة: المواضيع والأبرز والأسئلة المعلّقة.",
+          12.5f, Ui.MUTED, false), lpMatchTop(6));
+      Button btn = Ui.ghostButton(this, "تلخيص المحادثة");
+      btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+      btn.setOnClickListener(new View.OnClickListener() {
+        public void onClick(View v) {
+          startGroupSummary(jid);
+          rebuildContent(1);
+        }
+      });
+      card.addView(btn, lpMatchTop(10));
+    }
+    return card;
   }
 
   private View chatBubble(Db.Message m) {

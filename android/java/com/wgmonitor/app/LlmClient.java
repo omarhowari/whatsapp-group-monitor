@@ -28,7 +28,7 @@ public final class LlmClient {
       + "3) رصد الأسئلة أو الطلبات التي لم تُحسم.\n"
       + "4) إبراز أبرز الأحداث أو القرارات.\n"
       + "أعد الإجابة بصيغة JSON فقط بهذا الشكل:\n"
-      + "{\"summary\":\"...\",\"problems\":[{\"title\":\"...\",\"details\":\"...\",\"suggestion\":\"...\"}],\"open_questions\":[\"...\"],\"highlights\":[\"...\"]}\n"
+      + "{\"summary\":\"...\",\"topics\":[\"...\"],\"problems\":[{\"title\":\"...\",\"details\":\"...\",\"suggestion\":\"...\"}],\"open_questions\":[\"...\"],\"highlights\":[\"...\"]}\n"
       + "لا تختلق معلومات غير موجودة في الرسائل. اكتب كل النصوص بالعربية الفصحى المبسطة. إن لم توجد مشاكل فأعد مصفوفة فارغة.";
 
   public static Analyzer.Result analyze(
@@ -155,6 +155,8 @@ public final class LlmClient {
         if (!problem.title.isEmpty() || !problem.details.isEmpty()) result.problems.add(problem);
       }
     }
+    result.topics = asStringList(parsed.optJSONArray("topics"));
+    if (result.topics.isEmpty()) result.topics = Analyzer.extractTopics(messages, 6);
     result.openQuestions = asStringList(parsed.optJSONArray("open_questions"));
     result.highlights = asStringList(parsed.optJSONArray("highlights"));
     return result;

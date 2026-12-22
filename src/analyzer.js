@@ -100,6 +100,42 @@ function isQuestion(text) {
   return /[؟?]/.test(text);
 }
 
+const STOPWORDS = new Set([
+  'من', 'في', 'على', 'عن', 'إلى', 'الى', 'مع', 'هذا', 'هذه', 'ذلك', 'تلك', 'التي', 'الذي', 'الذين',
+  'كان', 'كانت', 'يكون', 'تكون', 'ما', 'لا', 'لم', 'لن', 'إن', 'ان', 'أن', 'أو', 'او', 'يا', 'كل', 'بعد',
+  'قبل', 'عند', 'حتى', 'ثم', 'بس', 'عم', 'شو', 'كيف', 'ليش', 'ليه', 'وين', 'متى', 'هو', 'هي', 'هم',
+  'أنا', 'انا', 'نحن', 'أنت', 'انت', 'كنت', 'هيك', 'هاد', 'هادا', 'هاي', 'هيدي', 'كمان', 'برضو',
+  'يعني', 'شي', 'شغلة', 'شيء', 'اليوم', 'امبارح', 'بكرا', 'تمام', 'اوكي', 'الله', 'والله', 'عليه',
+  'عليها', 'عليهن', 'فيه', 'فيها', 'منه', 'منها', 'له', 'لها', 'بها', 'ولا', 'وما', 'وفي', 'ومن', 'لو',
+  'إذا', 'اذا', 'لأن', 'لان', 'قد', 'بعض', 'غير', 'بين', 'خلال', 'حول', 'دون', 'سوى', 'لدى', 'منذ',
+  'أي', 'اي', 'أين', 'كيف', 'لماذا', 'ماذا', 'مين', 'هنا', 'هناك', 'دائماً', 'دائما', 'كثير', 'كتير',
+  'أكثر', 'اكثر', 'أقل', 'اقل', 'جدا', 'جداً', 'أيضا', 'ايضا', 'كذلك', 'كدة', 'هكذا', 'اللي', 'اللّي',
+  'يلي', 'مثل', 'مثلا', 'مثلاً', 'عشان', 'لأنو', 'لانو', 'لأنه', 'لانه', 'أكيد', 'اكيد', 'طبعا', 'طبعاً',
+  'the', 'and', 'you', 'for', 'that', 'this', 'with', 'have', 'from', 'was', 'are', 'but', 'not', 'they',
+  'what', 'when', 'will', 'your', 'can', 'all', 'has', 'had', 'them', 'there', 'their', 'about', 'into',
+  'ok', 'okay', 'yes', 'no'
+]);
+
+export function extractTopics(messages, limit = 6) {
+  const counts = new Map();
+  for (const m of messages || []) {
+    const text = String(m?.text || '').replace(/[\u064B-\u065F\u0670]/g, '');
+    const words = text.split(/[^\p{L}\p{N}]+/u);
+    for (const raw of words) {
+      const w = raw.trim();
+      if (w.length < 3) continue;
+      if (/^\d+$/.test(w)) continue;
+      const key = w.toLowerCase();
+      if (STOPWORDS.has(key)) continue;
+      counts.set(w, (counts.get(w) || 0) + 1);
+    }
+  }
+  const all = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const repeated = all.filter(([, c]) => c >= 2);
+  const picked = repeated.length ? repeated : all;
+  return picked.slice(0, limit).map(([w, c]) => (repeated.length ? `${w} (${c})` : w));
+}
+
 function computeStats(messages, groupNames) {
   const senders = new Map();
   const groups = new Map();
@@ -184,6 +220,7 @@ function heuristicAnalysis({ messages, windowLabel, groupNames }) {
   return {
     provider: 'heuristic',
     summary: sentences.join(' '),
+    topics: extractTopics(messages),
     problems,
     openQuestions,
     highlights: [],
@@ -198,7 +235,7 @@ const LLM_SYSTEM_PROMPT = `أنت محلل محترف لمحادثات مجمو�
 3) رصد الأسئلة أو الطلبات التي لم تُحسم.
 4) إبراز أبرز الأحداث أو القرارات.
 أعد الإجابة بصيغة JSON فقط بهذا الشكل:
-{"summary":"...","problems":[{"title":"...","details":"...","suggestion":"..."}],"open_questions":["..."],"highlights":["..."]}
+{"summary":"...","topics":["..."],"problems":[{"title":"...","details":"...","suggestion":"..."}],"open_questions":["..."],"highlights":["..."]}
 لا تختلق معلومات غير موجودة في الرسائل. اكتب كل النصوص بالعربية الفصحى المبسطة. إن لم توجد مشاكل فأعد مصفوفة فارغة.`;
 
 function parseJsonLoose(raw) {
@@ -288,10 +325,12 @@ async function llmAnalysis({ messages, windowLabel, windowStart, windowEnd, grou
     }))
     .filter((p) => p.title || p.details);
 
+  const topics = asStringList(parsed.topics);
   return {
     provider: 'llm',
     model: llm.model,
     summary: asString(parsed.summary, 'تعذر استخراج ملخص من النموذج.'),
+    topics: topics.length ? topics : extractTopics(messages),
     problems,
     openQuestions: asStringList(parsed.open_questions),
     highlights: asStringList(parsed.highlights)
@@ -305,6 +344,7 @@ export async function analyzeMessages({ messages, windowLabel, windowStart, wind
     return {
       provider: 'heuristic',
       summary: `لا توجد رسائل مسجلة خلال ${windowLabel}.`,
+      topics: [],
       problems: [],
       openQuestions: [],
       highlights: [],

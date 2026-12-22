@@ -1,12 +1,16 @@
 package com.wgmonitor.app;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Locale;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 public final class Analyzer {
@@ -112,10 +116,67 @@ public final class Analyzer {
     public String model;
     public String summary = "";
     public String llmError;
+    public List<String> topics = new ArrayList<String>();
     public List<Problem> problems = new ArrayList<Problem>();
     public List<String> openQuestions = new ArrayList<String>();
     public List<String> highlights = new ArrayList<String>();
     public Stats stats = new Stats();
+  }
+
+  private static final Set<String> STOPWORDS = new HashSet<String>(Arrays.asList(
+      "من", "في", "على", "عن", "إلى", "الى", "مع", "هذا", "هذه", "ذلك", "تلك", "التي", "الذي", "الذين",
+      "كان", "كانت", "يكون", "تكون", "ما", "لا", "لم", "لن", "إن", "ان", "أن", "أو", "او", "يا", "كل",
+      "بعد", "قبل", "عند", "حتى", "ثم", "بس", "عم", "شو", "كيف", "ليش", "ليه", "وين", "متى", "هو", "هي",
+      "هم", "أنا", "انا", "نحن", "أنت", "انت", "كنت", "هيك", "هاد", "هادا", "هاي", "هيدي", "كمان",
+      "برضو", "يعني", "شي", "شغلة", "شيء", "اليوم", "امبارح", "بكرا", "تمام", "اوكي", "الله", "والله",
+      "عليه", "عليها", "عليهن", "فيه", "فيها", "منه", "منها", "له", "لها", "بها", "ولا", "وما", "وفي",
+      "ومن", "لو", "إذا", "اذا", "لأن", "لان", "قد", "بعض", "غير", "بين", "خلال", "حول", "دون", "سوى",
+      "لدى", "منذ", "أي", "اي", "أين", "لماذا", "ماذا", "مين", "هنا", "هناك", "كثير", "كتير", "أكثر",
+      "اكثر", "أقل", "اقل", "جدا", "أيضا", "ايضا", "كذلك", "كدة", "هكذا", "اللي", "يلي", "مثل", "مثلا",
+      "عشان", "لأنو", "لانو", "لأنه", "لانه", "أكيد", "اكيد", "طبعا", "the", "and", "you", "for", "that",
+      "this", "with", "have", "from", "was", "are", "but", "not", "they", "what", "when", "will", "your",
+      "can", "all", "has", "had", "them", "there", "their", "about", "into", "ok", "okay", "yes", "no"
+  ));
+
+  public static List<String> extractTopics(List<Msg> messages, int limit) {
+    Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+    if (messages != null) {
+      for (Msg m : messages) {
+        if (m == null || m.text == null) continue;
+        String text = m.text.replaceAll("[\u064B-\u065F\u0670]", "");
+        String[] words = text.split("[^\\p{L}\\p{N}]+");
+        for (String raw : words) {
+          String w = raw.trim();
+          if (w.length() < 3) continue;
+          boolean digits = true;
+          for (int i = 0; i < w.length(); i++) {
+            if (!Character.isDigit(w.charAt(i))) { digits = false; break; }
+          }
+          if (digits) continue;
+          if (STOPWORDS.contains(w.toLowerCase(Locale.ROOT))) continue;
+          Integer c = counts.get(w);
+          counts.put(w, c == null ? 1 : c + 1);
+        }
+      }
+    }
+    List<Map.Entry<String, Integer>> all = new ArrayList<Map.Entry<String, Integer>>(counts.entrySet());
+    Collections.sort(all, new Comparator<Map.Entry<String, Integer>>() {
+      public int compare(Map.Entry<String, Integer> a, Map.Entry<String, Integer> b) {
+        if (b.getValue() != a.getValue()) return b.getValue() - a.getValue();
+        return a.getKey().compareTo(b.getKey());
+      }
+    });
+    List<String> repeated = new ArrayList<String>();
+    for (Map.Entry<String, Integer> e : all) {
+      if (e.getValue() >= 2) repeated.add(e.getKey() + " (" + e.getValue() + ")");
+    }
+    List<String> out = new ArrayList<String>();
+    if (!repeated.isEmpty()) {
+      for (int i = 0; i < repeated.size() && i < limit; i++) out.add(repeated.get(i));
+    } else {
+      for (int i = 0; i < all.size() && i < limit; i++) out.add(all.get(i).getKey());
+    }
+    return out;
   }
 
   private static String arCount(int n, String one, String two, String few, String many) {
@@ -308,6 +369,7 @@ public final class Analyzer {
       }
     }
     result.summary = summary.toString();
+    result.topics = extractTopics(messages, 6);
     return result;
   }
 }

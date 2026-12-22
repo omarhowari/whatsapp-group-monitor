@@ -18,12 +18,14 @@
     </div>
     <div class="header-side chat-window-actions">
       <input id="chat-search" class="chat-search" type="search" placeholder="بحث في الرسائل أو المرسل…" aria-label="بحث في الرسائل" />
+      <button id="btn-summary" class="btn btn-primary">تلخيص المحادثة</button>
       <button id="btn-copy-all" class="btn btn-ghost">نسخ الكل</button>
       <button id="btn-refresh" class="btn btn-ghost">تحديث</button>
     </div>
   </header>
 
   <main class="chat-window-main">
+    <section id="chat-summary" class="chat-summary" hidden></section>
     <div id="chat-info" class="chat-info-grid"></div>
     <div id="chat-messages" class="chat-messages chat-window-messages">
       <div class="empty">جارٍ تحميل الرسائل…</div>

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { listGroups, getMessages, insertReport } from './db.js';
+import { listGroups, getMessages, getConversationMessages, insertReport } from './db.js';
 import { PERIOD_NAMES, scheduledWindow, manualWindow, formatDateTime, fileStamp } from './time.js';
 import { analyzeMessages } from './analyzer.js';
 import { REPORTS_DIR, ensureDirs } from './paths.js';
@@ -167,5 +167,38 @@ export async function generateReport({ period = 'daily', scheduled = false, grou
     messageCount: messages.length,
     groupCount: matched.length,
     totalGroups
+  };
+}
+
+export async function generateGroupSummary({ jid, name = '', limit = 500, cfg = loadConfig() }) {
+  const target = String(jid || '').trim();
+  if (!target) throw new Error('معرّف المجموعة غير صالح');
+  ensureDirs();
+  const messages = getConversationMessages(target, Math.min(1000, Math.max(1, Number(limit) || 500)));
+  const groupNames = new Map(listGroups().map((g) => [g.jid, g.name || g.jid]));
+  const cleanName = String(name || '').trim() || groupNames.get(target) || messages[0]?.group_name || target;
+  if (!messages.length) {
+    return {
+      ok: false,
+      jid: target,
+      name: cleanName,
+      messageCount: 0,
+      error: 'لا توجد رسائل محفوظة لهذه المجموعة بعد. اترك التطبيق متصلاً بواتساب ليستقبل الرسائل ثم أعد المحاولة.'
+    };
+  }
+  const windowStart = messages[0].timestamp;
+  const windowEnd = messages[messages.length - 1].timestamp;
+  const windowLabel = `آخر ${messages.length} رسالة`;
+  const analysis = await analyzeMessages({ messages, windowLabel, windowStart, windowEnd, groupNames, cfg });
+  return {
+    ok: true,
+    jid: target,
+    name: cleanName,
+    messageCount: messages.length,
+    windowStart,
+    windowEnd,
+    windowLabel,
+    generatedAt: Date.now(),
+    analysis
   };
 }

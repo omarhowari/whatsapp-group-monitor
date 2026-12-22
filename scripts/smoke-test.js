@@ -13,7 +13,7 @@ const { applyTimezone } = await import('../src/time.js');
 const { getDb, saveMessage, upsertGroup, closeDb, listGroups, pruneMessagesOutsideGroups } = await import('../src/db.js');
 const { loadConfig } = await import('../src/config.js');
 const { seedSampleData } = await import('./sample-data.js');
-const { generateReport } = await import('../src/reporter.js');
+const { generateReport, generateGroupSummary } = await import('../src/reporter.js');
 const { evaluateSchedule } = await import('../src/scheduler.js');
 const { extractContent } = await import('../src/whatsapp.js');
 const { normalizeVersion, compareVersions, isNewerVersion, parseRelease, checkForUpdate, DESKTOP_ASSET, ANDROID_ASSET } = await import('../src/updater.js');
@@ -124,6 +124,22 @@ check('وضع include يقتصر على المجموعة المحددة', () => 
 const excCfg = { ...cfg, groups: { mode: 'all', include: [], exclude: ['فريق'] } };
 const exc = await generateReport({ period: 'daily', scheduled: false, cfg: excCfg });
 check('قائمة exclude تستبعد المجموعة المطابقة', () => assert.equal(exc.messageCount, 6));
+
+console.log('4) ملخص محادثة مجموعة محددة');
+const gs = await generateGroupSummary({ jid: groups[0].jid, name: groups[0].name, cfg });
+check('ملخص المحادثة يرجع ملخصاً وموضوعات لرسائل المجموعة', () => {
+  assert.equal(gs.ok, true);
+  assert.equal(gs.messageCount, 12);
+  assert.equal(gs.name, 'فريق المشروع');
+  assert.ok(gs.analysis.summary.length > 20);
+  assert.ok(Array.isArray(gs.analysis.topics) && gs.analysis.topics.length > 0);
+  assert.ok(gs.analysis.problems.length > 0);
+});
+const gsEmpty = await generateGroupSummary({ jid: '120363999999999999@g.us', cfg });
+check('ملخص مجموعة بلا رسائل يعيد رسالة واضحة', () => {
+  assert.equal(gsEmpty.ok, false);
+  assert.ok(gsEmpty.error.includes('لا توجد رسائل'));
+});
 
 console.log('4) الفترات المجدولة والفورية');
 const hourly = await generateReport({ period: 'hourly', scheduled: false, cfg });
