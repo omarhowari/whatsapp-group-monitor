@@ -346,13 +346,13 @@ function openChatWindow(jid) {
   }
   const conv = mods.db.listConversations().find((c) => c.jid === jid);
   const child = new BrowserWindow({
-    width: 940,
-    height: 800,
-    minWidth: 640,
-    minHeight: 500,
+    width: 1280,
+    height: 840,
+    minWidth: 900,
+    minHeight: 560,
     show: false,
     backgroundColor: '#D3D3D3',
-    title: conv?.name ? `${conv.name} — التفاصيل` : 'تفاصيل المحادثة',
+    title: conv?.name ? `${conv.name} — المحادثات` : 'المحادثات',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
@@ -437,6 +437,8 @@ function registerIpc() {
   ipcMain.handle('chats:get', (_e, jid) => mods.db.getConversationMessages(String(jid || ''), 300));
 
   ipcMain.handle('chats:open-window', (_e, jid) => openChatWindow(String(jid || '')));
+
+  ipcMain.handle('chats:list', () => mods.db.listConversations().filter((c) => Number(c.message_count) > 0));
 
   ipcMain.handle('chat:get', (_e, jid) => readChatPayload(jid));
 
@@ -620,7 +622,7 @@ async function runSmoke() {
   }))()`);
   await saveShot('desktop-chats.png');
 
-  const chatWinDom = { opened: false, bubbles: 0, detailChips: 0, title: '', stats: 0 };
+  const chatWinDom = { opened: false, bubbles: 0, sidebarItems: 0, reportVisible: false, title: '', stats: 0 };
   if (chatsDom.items > 0) {
     await win.webContents.executeJavaScript(`document.querySelector('#chats-list [data-conv-jid]').click()`);
     let chatWin = null;
@@ -641,7 +643,8 @@ async function runSmoke() {
         .executeJavaScript(`(() => ({
           opened: true,
           bubbles: document.querySelectorAll('#chat-messages .chat-bubble').length,
-          detailChips: document.querySelectorAll('#chat-messages .chat-detail-chip').length,
+          sidebarItems: document.querySelectorAll('#chat-list [data-chat-jid]').length,
+          reportVisible: !document.getElementById('chat-report')?.hidden && !document.getElementById('chat-summary')?.hidden,
           stats: document.querySelectorAll('#chat-info .chat-stat').length,
           title: (document.getElementById('chat-name')?.textContent || '').trim()
         }))()`)
@@ -649,6 +652,26 @@ async function runSmoke() {
       Object.assign(chatWinDom, info);
       const shot = await chatWin.webContents.capturePage();
       fs.writeFileSync(path.join(outDir, 'desktop-chat-window.png'), shot.toPNG());
+      if (chatWinDom.opened && chatWinDom.sidebarItems > 1) {
+        const switched = await chatWin.webContents
+          .executeJavaScript(`(async () => {
+            const other = [...document.querySelectorAll('#chat-list [data-chat-jid]')].find((el) => !el.classList.contains('active'));
+            if (!other) return { ok: false };
+            const before = document.getElementById('chat-name')?.textContent || '';
+            other.click();
+            for (let i = 0; i < 20; i++) {
+              await new Promise((r) => setTimeout(r, 150));
+              const now = document.getElementById('chat-name')?.textContent || '';
+              if (now && now !== before && document.querySelectorAll('#chat-messages .chat-bubble').length > 0) {
+                return { ok: true, title: now, bubbles: document.querySelectorAll('#chat-messages .chat-bubble').length };
+              }
+            }
+            return { ok: false };
+          })()`)
+          .catch(() => ({ ok: false }));
+        chatWinDom.switched = switched.ok;
+        chatWinDom.switchedTitle = switched.title || '';
+      }
       chatWin.close();
       await wait(300);
     }
@@ -673,7 +696,7 @@ async function runSmoke() {
     reportGenerated: !!gen.ok && gen.len > 100,
     reportsViewer: reportsDom.listCount >= 1 && reportsDom.viewerVisible,
     chatsSummary: chatsDom.viewVisible && chatsDom.hasList && chatsDom.inlinePaneGone,
-    chatWindow: chatsDom.items === 0 || (chatWinDom.opened && chatWinDom.bubbles > 0 && chatWinDom.detailChips > 0 && chatWinDom.stats >= 4),
+    chatWindow: chatsDom.items === 0 || (chatWinDom.opened && chatWinDom.bubbles > 0 && chatWinDom.sidebarItems > 0 && chatWinDom.reportVisible && chatWinDom.stats >= 4 && (chatWinDom.sidebarItems < 2 || chatWinDom.switched)),
     settingsForm: settingsDom.inputs >= 12 && settingsDom.timezone.length > 0,
     updateUi: settingsDom.updateButton && settingsDom.appVersion.includes('.')
   };

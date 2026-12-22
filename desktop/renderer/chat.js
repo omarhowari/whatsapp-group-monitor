@@ -10,12 +10,18 @@ const MEDIA_LABEL = {
   contact: 'جهة اتصال'
 };
 
+const AVATAR_COLORS = 8;
+const SENDER_COLORS = 8;
+
 const state = {
   jid: new URLSearchParams(location.search).get('jid') || '',
+  chats: [],
+  listQuery: '',
   data: null,
   query: '',
   toastTimer: null,
   firstRender: true,
+  reportOpen: true,
   summary: null,
   summaryLoading: false,
   summaryError: ''
@@ -44,10 +50,31 @@ function fmtDay(ts) {
   return new Intl.DateTimeFormat('ar-SY-u-nu-latn', { dateStyle: 'full' }).format(new Date(ts));
 }
 
+function fmtListTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  if (sameDay) return fmtClock(ts);
+  return new Intl.DateTimeFormat('ar-SY-u-nu-latn', { day: 'numeric', month: 'numeric' }).format(d);
+}
+
 function jidShort(jid) {
   return String(jid || '')
     .split('@')[0]
     .split(':')[0];
+}
+
+function hashClass(text, prefix) {
+  let h = 0;
+  for (const ch of String(text || '')) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return `${prefix}${h % AVATAR_COLORS}`;
+}
+
+function initialOf(name) {
+  const s = String(name || '').trim();
+  if (!s) return '#';
+  return [...s][0].toUpperCase();
 }
 
 function toast(message) {
@@ -58,6 +85,58 @@ function toast(message) {
   state.toastTimer = setTimeout(() => {
     el.hidden = true;
   }, 2400);
+}
+
+function renderChatList() {
+  const list = $('chat-list');
+  const countEl = $('wa-chats-count');
+  const q = state.listQuery.trim().toLowerCase();
+  const chats = state.chats.filter((c) => {
+    if (!q) return true;
+    const hay = `${c.name || ''} ${c.last_text || ''} ${c.last_sender || ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+  countEl.textContent = state.chats.length ? `${fmtNumber(state.chats.length)} مجموعة` : 'لا توجد محادثات';
+  if (!state.chats.length) {
+    list.innerHTML = '<div class="empty">لا توجد رسائل محفوظة بعد. اربط واتساب واترك التطبيق يعمل؛ ستظهر هنا كل مجموعة تصل منها رسائل.</div>';
+    return;
+  }
+  if (!chats.length) {
+    list.innerHTML = '<div class="empty">لا توجد محادثة مطابقة للبحث.</div>';
+    return;
+  }
+  list.innerHTML = chats
+    .map((c) => {
+      const name = c.name || c.jid;
+      const preview = String(c.last_text || '').replace(/\s+/g, ' ').trim();
+      const sender = c.last_sender ? `${c.last_sender}: ` : '';
+      const active = c.jid === state.jid ? ' active' : '';
+      return (
+        `<button class="wa-chat-item${active}" data-chat-jid="${esc(c.jid)}" title="${esc(name)}">` +
+        `<span class="wa-avatar ${hashClass(name, 'av-')}">${esc(initialOf(name))}</span>` +
+        `<span class="wa-chat-item-body">` +
+        `<span class="wa-chat-item-top">` +
+        `<span class="wa-chat-item-name">${esc(name)}</span>` +
+        `<span class="wa-chat-item-time">${esc(fmtListTime(c.last_message_at))}</span>` +
+        `</span>` +
+        `<span class="wa-chat-item-bottom">` +
+        `<span class="wa-chat-item-preview">${esc(preview ? sender + preview : 'لا يوجد نص محفوظ')}</span>` +
+        `<span class="wa-chat-count">${fmtNumber(c.message_count)}</span>` +
+        `</span>` +
+        `</span></button>`
+      );
+    })
+    .join('');
+}
+
+async function loadChats() {
+  try {
+    const res = await window.wgmChat.listChats();
+    state.chats = Array.isArray(res) ? res.filter((c) => c && c.jid && Number(c.message_count) > 0) : [];
+  } catch {
+    state.chats = [];
+  }
+  renderChatList();
 }
 
 function renderInfo(messages) {
@@ -88,30 +167,44 @@ function filterMessages(messages) {
   const q = state.query.trim().toLowerCase();
   if (!q) return messages;
   return messages.filter((m) => {
-    const sender = m.from_me ? 'أنا' : `${m.sender_name || ''} ${jidShort(m.sender_jid)}`.toLowerCase();
+    const sender = m.from_me ? 'أنا أنت' : `${m.sender_name || ''} ${jidShort(m.sender_jid)}`.toLowerCase();
     return String(m.text || '').toLowerCase().includes(q) || sender.includes(q);
   });
 }
 
 function renderBubble(m) {
-  const sender = m.from_me ? 'أنا' : m.sender_name || (m.sender_jid ? jidShort(m.sender_jid) : 'عضو');
+  const sender = m.from_me ? 'أنت' : m.sender_name || (m.sender_jid ? jidShort(m.sender_jid) : 'عضو');
   const number = m.from_me ? 'أرسلتها أنت' : jidShort(m.sender_jid) ? `الرقم: ${jidShort(m.sender_jid)}` : 'الرقم: غير متوفر';
   const media = m.media_type ? `<span class="chat-media">${esc(MEDIA_LABEL[m.media_type] || m.media_type)}</span>` : '';
-  const detailChips = [
-    `<span class="chat-detail-chip">المرسل: ${esc(sender)}</span>`,
-    `<span class="chat-detail-chip">${esc(number)}</span>`,
-    `<span class="chat-detail-chip">الوقت: ${esc(fmtFullDateTime(m.timestamp))}</span>`,
-    m.media_type ? `<span class="chat-detail-chip">النوع: ${esc(MEDIA_LABEL[m.media_type] || m.media_type)}</span>` : '<span class="chat-detail-chip">النوع: نص</span>'
-  ].join('');
+  const title = `المرسل: ${sender} · ${number} · الوقت: ${fmtFullDateTime(m.timestamp)}`;
+  const senderHtml = m.from_me
+    ? ''
+    : `<span class="chat-sender ${hashClass(sender, 'sender-')}">${esc(sender)}</span>`;
   return (
     `<div class="chat-row${m.from_me ? ' me' : ''}">` +
-    `<div class="chat-bubble detail">` +
-    `<div class="chat-head"><span class="chat-sender">${esc(sender)}</span><span class="chat-time">${esc(fmtClock(m.timestamp))}</span></div>` +
+    `<div class="chat-bubble" title="${esc(title)}">` +
+    senderHtml +
     `<p class="chat-text">${esc(m.text)}</p>` +
     media +
-    `<div class="chat-detail-row">${detailChips}</div>` +
+    `<span class="chat-time">${esc(fmtClock(m.timestamp))}</span>` +
     `</div></div>`
   );
+}
+
+function renderHeader() {
+  const data = state.data;
+  const name = data?.name || state.jid;
+  const all = data?.messages || [];
+  const messages = filterMessages(all);
+  $('chat-name').textContent = name;
+  const subtitle = state.query.trim()
+    ? `عرض ${fmtNumber(messages.length)} من أصل ${fmtNumber(all.length)} رسالة`
+    : `مجموعة واتساب · ${fmtNumber(all.length)} رسالة محفوظة`;
+  $('chat-subtitle').textContent = subtitle;
+  document.title = `${name} — المحادثات`;
+  const av = $('chat-avatar');
+  av.className = `wa-avatar wa-avatar-lg ${hashClass(name, 'av-')}`;
+  av.textContent = initialOf(name);
 }
 
 function render() {
@@ -119,12 +212,7 @@ function render() {
   if (!data) return;
   const all = data.messages || [];
   const messages = filterMessages(all);
-  $('chat-name').textContent = data.name || data.jid;
-  $('chat-subtitle').textContent = state.query.trim()
-    ? `عرض ${fmtNumber(messages.length)} من أصل ${fmtNumber(all.length)} رسالة`
-    : `تفاصيل الرسائل المحفوظة · ${fmtNumber(all.length)} رسالة`;
-  document.title = `${data.name || 'محادثة'} — التفاصيل`;
-
+  renderHeader();
   renderInfo(all);
 
   const box = $('chat-messages');
@@ -155,6 +243,17 @@ function render() {
     if (nearBottom) box.scrollTop = box.scrollHeight;
   }
   state.firstRender = false;
+}
+
+function setReportOpen(open) {
+  state.reportOpen = !!open;
+  const panel = $('chat-report');
+  if (panel) panel.hidden = !state.reportOpen;
+  const toggle = $('btn-toggle-report');
+  if (toggle) {
+    toggle.textContent = state.reportOpen ? 'إخفاء الملخص' : 'الملخص والتقرير';
+    toggle.setAttribute('aria-pressed', String(state.reportOpen));
+  }
 }
 
 function renderSummary() {
@@ -253,19 +352,27 @@ function renderSummary() {
 }
 
 async function loadSummary(force) {
-  if (state.summaryLoading) return;
+  if (state.summaryLoading || !state.jid) return;
   if (!force && state.summary && state.summary.ok) return;
+  const jid = state.jid;
   state.summaryLoading = true;
   state.summaryError = '';
   renderSummary();
+  let res = null;
+  let errMsg = '';
   try {
-    const res = await window.wgmChat.summarize(state.jid);
+    res = await window.wgmChat.summarize(jid);
+  } catch (err) {
+    errMsg = `تعذر توليد الملخص: ${err?.message || err}`;
+  }
+  if (state.jid !== jid) return;
+  state.summaryLoading = false;
+  if (errMsg) {
+    state.summaryError = errMsg;
+  } else {
     state.summary = res || { ok: false, error: 'تعذر توليد الملخص.' };
     if (force && state.summary.ok) toast('تم تحديث الملخص');
-  } catch (err) {
-    state.summaryError = `تعذر توليد الملخص: ${err?.message || err}`;
   }
-  state.summaryLoading = false;
   renderSummary();
 }
 
@@ -273,7 +380,7 @@ function summaryText() {
   const res = state.summary;
   if (!res || !res.ok) return '';
   const a = res.analysis || {};
-  const lines = [`ملخص محادثة: ${state.data?.name || state.jid}`, ''];
+  const lines = [`ملخص محادثة: ${state.data?.name || res.name || state.jid}`, ''];
   if (a.summary) lines.push(a.summary, '');
   if (Array.isArray(a.topics) && a.topics.length) lines.push(`الموضوعات الأبرز: ${a.topics.join('، ')}`, '');
   if (Array.isArray(a.highlights) && a.highlights.length) {
@@ -295,9 +402,12 @@ function summaryText() {
   return lines.join('\n').trim();
 }
 
-async function load(silent) {
+async function load(showToast, forceSummary, loadSummarize) {
+  if (!state.jid) return;
+  const jid = state.jid;
   try {
-    const data = await window.wgmChat.getChat(state.jid);
+    const data = await window.wgmChat.getChat(jid);
+    if (state.jid !== jid) return;
     if (!data) {
       $('chat-subtitle').textContent = 'تعذر العثور على هذه المحادثة.';
       $('chat-messages').innerHTML = '<div class="empty">المحادثة غير موجودة أو لا توجد رسائل محفوظة لها.</div>';
@@ -305,13 +415,35 @@ async function load(silent) {
     }
     state.data = data;
     render();
-    if (!silent) {
-      toast('تم تحديث الرسائل');
-      loadSummary(false);
-    }
+    if (loadSummarize !== false) loadSummary(!!forceSummary);
+    if (showToast) toast('تم تحديث الرسائل');
   } catch (err) {
+    if (state.jid !== jid) return;
     $('chat-messages').innerHTML = `<div class="empty">تعذر تحميل الرسائل: ${esc(err?.message || err)}</div>`;
   }
+}
+
+function switchChat(jid) {
+  if (!jid || jid === state.jid) return;
+  state.jid = jid;
+  state.data = null;
+  state.query = '';
+  state.firstRender = true;
+  state.summary = null;
+  state.summaryError = '';
+  state.summaryLoading = false;
+  $('chat-search').value = '';
+  $('chat-messages').innerHTML = '<div class="empty">جارٍ تحميل الرسائل…</div>';
+  $('chat-name').textContent = 'المحادثة';
+  $('chat-subtitle').textContent = 'جارٍ تحميل الرسائل…';
+  $('chat-info').innerHTML = '';
+  $('chat-summary').hidden = true;
+  $('chat-summary').innerHTML = '';
+  try {
+    history.replaceState(null, '', `?jid=${encodeURIComponent(jid)}`);
+  } catch {}
+  renderChatList();
+  load(false, false, true);
 }
 
 function copyAll() {
@@ -327,9 +459,14 @@ function copyAll() {
 }
 
 function bind() {
-  $('btn-refresh').addEventListener('click', () => load(false));
+  $('btn-refresh').addEventListener('click', () => {
+    loadChats();
+    load(true, true, true);
+  });
   $('btn-summary').addEventListener('click', () => loadSummary(true));
   $('btn-copy-all').addEventListener('click', copyAll);
+  $('btn-toggle-report').addEventListener('click', () => setReportOpen(!state.reportOpen));
+  $('btn-close-report').addEventListener('click', () => setReportOpen(false));
   $('chat-summary').addEventListener('click', (e) => {
     if (e.target && e.target.id === 'btn-copy-summary') {
       const text = summaryText();
@@ -339,14 +476,28 @@ function bind() {
       }
     }
   });
+  $('chat-list').addEventListener('click', (e) => {
+    const item = e.target.closest('[data-chat-jid]');
+    if (item) switchChat(item.getAttribute('data-chat-jid'));
+  });
+  $('chat-list-search').addEventListener('input', (e) => {
+    state.listQuery = e.target.value || '';
+    renderChatList();
+  });
   $('chat-search').addEventListener('input', (e) => {
     state.query = e.target.value || '';
     render();
   });
   window.wgmChat.onEvent((ev) => {
-    if (ev?.type === 'messages-updated' || ev?.type === 'groups-updated') load(true);
+    if (ev?.type === 'messages-updated' || ev?.type === 'groups-updated') {
+      loadChats();
+      load(false, false, false);
+      if (!state.summary && !state.summaryLoading) loadSummary(false);
+    }
   });
 }
 
 bind();
-load(false);
+setReportOpen(true);
+loadChats();
+load(false, false, true);

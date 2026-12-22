@@ -250,7 +250,7 @@ function renderConversations() {
       return (
         `<button class="conv-item" data-conv-jid="${esc(c.jid)}">` +
         `<span class="conv-top"><span class="conv-name">${esc(c.name || c.jid)}</span>` +
-        `<span class="conv-open">فتح الرسائل بالتفاصيل ‹</span></span>` +
+        `<span class="conv-open">فتح المحادثة ‹</span></span>` +
         `<span class="conv-stats">${chips}</span>` +
         `<span class="conv-preview">${esc(preview ? sender + preview : 'لا يوجد نص محفوظ')}</span></button>`
       );

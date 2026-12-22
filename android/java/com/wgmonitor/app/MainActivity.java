@@ -34,6 +34,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -63,6 +64,11 @@ public class MainActivity extends Activity {
   private boolean summaryLoading = false;
   private String summaryError = null;
   private int summarySeq = 0;
+  private boolean summaryExpanded = true;
+  private static final int[] SENDER_COLORS = {
+      0xFF0E6B53, 0xFF1F7A8C, 0xFF9A732C, 0xFF7A5EA8,
+      0xFFB3541E, 0xFF2F6F9F, 0xFF8C3B5A, 0xFF4F7A28
+  };
   private String currentMarkdown = "";
   private UpdateChecker.Info updateInfo;
   private boolean updateChecking = false;
@@ -643,6 +649,23 @@ public class MainActivity extends Activity {
     return card;
   }
 
+  private int senderColor(String name) {
+    if (name == null || name.isEmpty()) return Ui.EMERALD;
+    return SENDER_COLORS[Math.floorMod(name.hashCode(), SENDER_COLORS.length)];
+  }
+
+  private int avatarColor(String name) {
+    int h = name == null ? 0 : Math.floorMod(name.hashCode(), 8);
+    return SENDER_COLORS[h];
+  }
+
+  private String initialOf(String name) {
+    if (name == null) return "#";
+    String t = name.trim();
+    if (t.isEmpty()) return "#";
+    return t.substring(0, 1).toUpperCase();
+  }
+
   private void buildChats() {
     Db db = Db.get(this);
     List<Db.Group> convs = db.listConversations();
@@ -691,6 +714,14 @@ public class MainActivity extends Activity {
       row.setOrientation(LinearLayout.HORIZONTAL);
       row.setGravity(Gravity.CENTER_VERTICAL);
 
+      String avName = g.name == null || g.name.isEmpty() ? g.jid : g.name;
+      TextView av = Ui.text(this, initialOf(avName), 15f, Ui.WHITE, true);
+      av.setGravity(Gravity.CENTER);
+      av.setBackground(Ui.rounded(this, 50, avatarColor(avName), 0, 0));
+      LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
+      avLp.setMargins(0, 0, Ui.dp(this, 10), 0);
+      row.addView(av, avLp);
+
       LinearLayout col = new LinearLayout(this);
       col.setOrientation(LinearLayout.VERTICAL);
       col.addView(Ui.text(this, g.name == null || g.name.isEmpty() ? g.jid : g.name, 14.5f, Ui.TEXT, true));
@@ -721,6 +752,7 @@ public class MainActivity extends Activity {
             summaryError = null;
             summaryLoading = false;
           }
+          summaryExpanded = true;
           rebuildContent(1);
           scroll.post(new Runnable() {
             public void run() {
@@ -760,12 +792,69 @@ public class MainActivity extends Activity {
     head.addView(titleCol, titleLp);
     content.addView(head, Ui.match());
 
-    if (!messages.isEmpty()) ensureGroupSummary(jid);
-    content.addView(buildSummaryCard(conv, messages.size()), lpMatchTop(12));
+    HorizontalScrollView chatStrip = new HorizontalScrollView(this);
+    chatStrip.setHorizontalScrollBarEnabled(false);
+    LinearLayout stripRow = new LinearLayout(this);
+    stripRow.setOrientation(LinearLayout.HORIZONTAL);
+    List<Db.Group> allChats = db.listConversations();
+    for (int ci = 0; ci < allChats.size(); ci++) {
+      final Db.Group cg = allChats.get(ci);
+      boolean isCurrent = cg.jid != null && cg.jid.equals(jid);
+      String cgName = cg.name == null || cg.name.isEmpty() ? cg.jid : cg.name;
+      TextView chip = Ui.text(this, cgName + " · " + cg.messageCount, 11.5f,
+          isCurrent ? Ui.WHITE : Ui.TEXT_SOFT, isCurrent);
+      chip.setSingleLine(true);
+      chip.setBackground(Ui.rounded(this, 50, isCurrent ? Ui.EMERALD : Ui.WHITE,
+          isCurrent ? Ui.EMERALD : Ui.BORDER, 1));
+      chip.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+      LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+          ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+      chipLp.setMargins(0, 0, Ui.dp(this, 6), 0);
+      chip.setOnClickListener(new View.OnClickListener() {
+        public void onClick(View v) {
+          if (cg.jid == null || cg.jid.equals(activeChatJid)) return;
+          activeChatJid = cg.jid;
+          activeSummaryJid = cg.jid;
+          activeSummary = null;
+          summaryError = null;
+          summaryLoading = false;
+          summaryExpanded = true;
+          rebuildContent(1);
+          scroll.post(new Runnable() {
+            public void run() {
+              scroll.scrollTo(0, 0);
+            }
+          });
+        }
+      });
+      stripRow.addView(chip, chipLp);
+    }
+    chatStrip.addView(stripRow);
+    content.addView(chatStrip, lpMatchTop(10));
+
+    LinearLayout sumBar = new LinearLayout(this);
+    sumBar.setOrientation(LinearLayout.HORIZONTAL);
+    sumBar.setGravity(Gravity.CENTER_VERTICAL);
+    Button toggleSum = Ui.ghostButton(this, summaryExpanded ? "إخفاء الملخص والتقرير" : "عرض الملخص والتقرير");
+    toggleSum.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+    toggleSum.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
+    toggleSum.setOnClickListener(new View.OnClickListener() {
+      public void onClick(View v) {
+        summaryExpanded = !summaryExpanded;
+        rebuildContent(1);
+      }
+    });
+    sumBar.addView(toggleSum, Ui.wrap());
+    content.addView(sumBar, lpMatchTop(8));
+
+    if (summaryExpanded) {
+      if (!messages.isEmpty()) ensureGroupSummary(jid);
+      content.addView(buildSummaryCard(conv, messages.size()), lpMatchTop(10));
+    }
 
     LinearLayout thread = new LinearLayout(this);
     thread.setOrientation(LinearLayout.VERTICAL);
-    thread.setBackground(Ui.rounded(this, 20, 0xFFEEF4F0, Ui.BORDER, 1));
+    thread.setBackground(Ui.rounded(this, 20, 0xFFEFEAE2, Ui.BORDER, 1));
     int p = Ui.dp(this, 10);
     thread.setPadding(p, p, p, p);
 
@@ -993,16 +1082,16 @@ public class MainActivity extends Activity {
 
     LinearLayout bubble = new LinearLayout(this);
     bubble.setOrientation(LinearLayout.VERTICAL);
-    bubble.setBackground(Ui.rounded(this, 16, m.fromMe ? Ui.MINT : Ui.WHITE,
-        m.fromMe ? 0xFFC9DBD1 : Ui.BORDER, 1));
+    bubble.setBackground(Ui.rounded(this, 16, m.fromMe ? 0xFFD9FDD3 : Ui.WHITE,
+        m.fromMe ? 0xFFC4E6BA : Ui.BORDER, 1));
     int p = Ui.dp(this, 10);
     bubble.setPadding(p, Ui.dp(this, 7), p, Ui.dp(this, 8));
 
     LinearLayout meta = new LinearLayout(this);
     meta.setOrientation(LinearLayout.HORIZONTAL);
     meta.setGravity(Gravity.CENTER_VERTICAL);
-    String sender = m.fromMe ? "أنا" : (m.senderName == null || m.senderName.isEmpty() ? "عضو" : m.senderName);
-    TextView name = Ui.text(this, sender, 11.5f, Ui.EMERALD, true);
+    String sender = m.fromMe ? "أنت" : (m.senderName == null || m.senderName.isEmpty() ? "عضو" : m.senderName);
+    TextView name = Ui.text(this, sender, 11.5f, m.fromMe ? Ui.EMERALD : senderColor(sender), true);
     LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
     nameLp.setMargins(0, 0, Ui.dp(this, 10), 0);
     meta.addView(name, nameLp);
@@ -1084,6 +1173,11 @@ public class MainActivity extends Activity {
         card.setOnClickListener(new View.OnClickListener() {
           public void onClick(View v) {
             activeChatJid = g.jid;
+            activeSummaryJid = g.jid;
+            activeSummary = null;
+            summaryError = null;
+            summaryLoading = false;
+            summaryExpanded = true;
             showTab(1, true);
           }
         });

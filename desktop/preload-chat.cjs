@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('wgmChat', {
   getChat: (jid) => ipcRenderer.invoke('chat:get', jid),
+  listChats: () => ipcRenderer.invoke('chats:list'),
   summarize: (jid) => ipcRenderer.invoke('chat:summarize', jid),
   copyText: (text) => ipcRenderer.invoke('app:copy', text),
   onEvent: (cb) => {
