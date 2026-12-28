@@ -34,6 +34,7 @@ public class AndroidLogicTest {
     testSchedulePlanner();
     testAnalyzer();
     testVersion();
+    testGroupNoticeFilter();
     System.out.println("ANDROID LOGIC TESTS: " + passed + " passed, " + failed + " failed");
     if (failed > 0) System.exit(1);
   }
@@ -88,6 +89,17 @@ public class AndroidLogicTest {
     SchedulePlanner.Window mmw = SchedulePlanner.manualWindow("monthly", D(2026, 3, 14, 8, 0));
     check("manual monthly starts month beginning", mmw.start == ms(D(2026, 3, 1, 0, 0)));
     check("manual monthly ends now", mmw.end == ms(D(2026, 3, 14, 8, 0)));
+
+    Calendar nowPast = D(2026, 12, 20, 10, 30);
+    SchedulePlanner.Window yw = SchedulePlanner.manualWindow("yesterday", nowPast);
+    check("manual yesterday window is full previous day", yw.start == ms(D(2026, 12, 19, 0, 0)) && yw.end == ms(D(2026, 12, 20, 0, 0)));
+    SchedulePlanner.Window w7 = SchedulePlanner.manualWindow("last7", nowPast);
+    check("manual last7 covers 7 full days before today", w7.start == ms(D(2026, 12, 13, 0, 0)) && w7.end == ms(D(2026, 12, 20, 0, 0)));
+    SchedulePlanner.Window w30 = SchedulePlanner.manualWindow("last30", nowPast);
+    check("manual last30 covers 30 full days before today", w30.end == ms(D(2026, 12, 20, 0, 0)) && (w30.end - w30.start) == 30L * 86400000L);
+    SchedulePlanner.Window lm = SchedulePlanner.manualWindow("lastmonth", D(2026, 3, 14, 8, 0));
+    check("manual lastmonth covers previous full month", lm.start == ms(D(2026, 2, 1, 0, 0)) && lm.end == ms(D(2026, 3, 1, 0, 0)));
+    check("periodName labels past periods", "يوم أمس".equals(SchedulePlanner.periodName("yesterday")) && "الشهر الماضي".equals(SchedulePlanner.periodName("lastmonth")));
 
     SchedulePlanner.Verdict v = SchedulePlanner.evaluate("hourly", null, 1, null, D(2026, 12, 20, 10, 5), true);
     check("hourly initial becomes baseline", v != null && "baseline".equals(v.action) && "2026-12-20T10".equals(v.key));
@@ -207,6 +219,11 @@ public class AndroidLogicTest {
     check("summary mentions groups plural", res.summary.contains("المجموعات المتابَعة"));
     check("summary mentions problems", res.summary.contains("أبرز المواضيع"));
     check("open questions in summary", res.summary.contains("أسئلة") || res.summary.contains("سؤال"));
+    check("summary includes extracted message quotes", res.summary.contains("أبرز ما ذُكر في الرسائل"));
+    check("highlights extracted locally", !res.highlights.isEmpty());
+    Analyzer.Result dialect = Analyzer.heuristic(java.util.Arrays.asList(
+        m("أحمد", team, "ما عم يزبط عندنا الشغل وما في نت", null, base)), "آخر ساعة", groupNames);
+    check("dialect problems detected", !dialect.problems.isEmpty());
 
     Analyzer.Result empty = Analyzer.emptyResult("يوم أمس");
     check("empty result has heuristic provider", "heuristic".equals(empty.provider));
@@ -244,5 +261,41 @@ public class AndroidLogicTest {
     check("extractTopics returns repeated keywords", topics.size() >= 2 && topics.get(0).startsWith("الميزانية"));
     check("extractTopics formats repeated count", topics.get(0).contains("(") && topics.get(0).contains(")"));
     check("heuristic includes topics", !Analyzer.heuristic(topicMsgs, "آخر 4 رسائل", groupNames).topics.isEmpty());
+  }
+
+  private static void testGroupNoticeFilter() {
+    check("norm strips bidi and diacritics", "فريق المشروع".equals(GroupNoticeFilter.norm("‏فَرِيقُ المشروع‎")));
+    check("norm folds alef and ta marbuta", "احمد".equals(GroupNoticeFilter.norm("أَحْمَد")));
+    check("isSelf catches Arabic and English self names", GroupNoticeFilter.isSelf("أنت") && GroupNoticeFilter.isSelf(" You ") && GroupNoticeFilter.isSelf("أنا"));
+    check("similarName detects decorated contact name", GroupNoticeFilter.similarName("أحمد", "‏أحمد‎"));
+    check("similarName rejects unrelated names", !GroupNoticeFilter.similarName("أحمد", "فريق المشروع"));
+
+    List<String[]> individualStyle = new ArrayList<String[]>();
+    individualStyle.add(new String[] { "أحمد", "مرحبا" });
+    check("individual messaging-style notification filtered when sender equals title",
+        GroupNoticeFilter.filterGroupMessages(individualStyle, "أحمد", true).isEmpty());
+    check("individual style with bidi titles filtered",
+        GroupNoticeFilter.filterGroupMessages(individualStyle, "‏أحمد‎", true).isEmpty());
+
+    List<String[]> groupStyle = new ArrayList<String[]>();
+    groupStyle.add(new String[] { "أحمد", "تم تجهيز التقرير" });
+    groupStyle.add(new String[] { "‏سارة‎", "شكراً" });
+    groupStyle.add(new String[] { "أنت", "رسالة خاصة" });
+    List<String[]> kept = GroupNoticeFilter.filterGroupMessages(groupStyle, "فريق المشروع", true);
+    check("group messages keep other members and drop self", kept.size() == 2);
+
+    List<String[]> fallback = GroupNoticeFilter.parseLines(java.util.Arrays.asList("أحمد: مرحبا", "سارة: كيف الحال؟"));
+    check("parseLines parses sender prefixes", fallback.size() == 2 && "سارة".equals(fallback.get(1)[0]));
+    check("splitPrefix ignores overly long prefix", GroupNoticeFilter.splitPrefix("هذا نص طويل جدا جدا جدا جدا جدا جدا بدون مرسل واضح: ثم نص") == null);
+
+    List<String> singleSender = new ArrayList<String>();
+    singleSender.add("أحمد");
+    check("DB cleanup detects leaked individual chat", GroupNoticeFilter.isLikelyIndividual("أحمد", singleSender));
+    singleSender.add("سارة");
+    check("DB cleanup keeps real group with multiple senders", !GroupNoticeFilter.isLikelyIndividual("فريق المشروع", singleSender));
+    List<String> oneOther = new ArrayList<String>();
+    oneOther.add("أحمد");
+    check("DB cleanup keeps group where one sender differs from group name", !GroupNoticeFilter.isLikelyIndividual("فريق المشروع", oneOther));
+    check("detectMediaType finds Arabic voice note", "audio".equals(GroupNoticeFilter.detectMediaType("🎤 رسالة صوتية")));
   }
 }

@@ -175,16 +175,21 @@ function filterMessages(messages) {
 function renderBubble(m) {
   const sender = m.from_me ? 'أنت' : m.sender_name || (m.sender_jid ? jidShort(m.sender_jid) : 'عضو');
   const number = m.from_me ? 'أرسلتها أنت' : jidShort(m.sender_jid) ? `الرقم: ${jidShort(m.sender_jid)}` : 'الرقم: غير متوفر';
-  const media = m.media_type ? `<span class="chat-media">${esc(MEDIA_LABEL[m.media_type] || m.media_type)}</span>` : '';
+  const isAudio = m.media_type === 'audio';
+  const rawText = String(m.text || '');
+  const spoken = isAudio ? rawText.replace(/^[رسالة صوتية]s*/, '') : rawText;
+  const label = isAudio && spoken ? '🎙️ تفريغ رسالة صوتية' : MEDIA_LABEL[m.media_type] || m.media_type || '';
+  const media = m.media_type ? `<span class="chat-media">${esc(label)}</span>` : '';
   const title = `المرسل: ${sender} · ${number} · الوقت: ${fmtFullDateTime(m.timestamp)}`;
   const senderHtml = m.from_me
     ? ''
     : `<span class="chat-sender ${hashClass(sender, 'sender-')}">${esc(sender)}</span>`;
+  const textHtml = spoken ? `<p class="chat-text">${esc(spoken)}</p>` : '';
   return (
     `<div class="chat-row${m.from_me ? ' me' : ''}">` +
     `<div class="chat-bubble" title="${esc(title)}">` +
     senderHtml +
-    `<p class="chat-text">${esc(m.text)}</p>` +
+    textHtml +
     media +
     `<span class="chat-time">${esc(fmtClock(m.timestamp))}</span>` +
     `</div></div>`

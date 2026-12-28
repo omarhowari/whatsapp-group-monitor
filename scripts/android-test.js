@@ -49,6 +49,7 @@ function main() {
     path.join(pkgDir, 'Analyzer.java'),
     path.join(pkgDir, 'SchedulePlanner.java'),
     path.join(pkgDir, 'Version.java'),
+    path.join(pkgDir, 'GroupNoticeFilter.java'),
     path.join(testDir, 'AndroidLogicTest.java'),
   ];
   for (const s of sources) {

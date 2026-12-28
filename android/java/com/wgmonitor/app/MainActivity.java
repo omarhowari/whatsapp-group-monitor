@@ -49,8 +49,11 @@ import java.util.List;
 public class MainActivity extends Activity {
   private static final int REQ_NOTIF = 41;
   private static final String[] TAB_TITLES = { "الرئيسية", "المحادثات", "المجموعات", "التقارير", "الإعدادات" };
-  private static final String[] PERIOD_VALUES = { "hourly", "daily", "monthly" };
-  private static final String[] PERIOD_LABELS = { "آخر ساعة", "اليوم حتى الآن", "هذا الشهر حتى الآن" };
+  private static final String[] PERIOD_VALUES = { "hourly", "daily", "yesterday", "last7", "last30", "monthly", "lastmonth" };
+  private static final String[] PERIOD_LABELS = {
+      "آخر ساعة", "اليوم حتى الآن", "يوم أمس", "آخر 7 أيام (قبل اليوم)",
+      "آخر 30 يوماً (قبل اليوم)", "هذا الشهر حتى الآن", "الشهر الماضي"
+  };
   private static final String[] MODE_LABELS = { "كل المجموعات", "المجموعات المحددة فقط" };
 
   private ScrollView scroll;
@@ -1557,6 +1560,8 @@ public class MainActivity extends Activity {
         InputType.TYPE_CLASS_TEXT, 10);
     llm.addView(Ui.text(this, "عند إيقافه أو فشل الاتصال يُستخدم التحليل المحلي بالكلمات المفتاحية تلقائياً.",
         11.5f, Ui.MUTED, false), lpMatchTop(10));
+    llm.addView(Ui.text(this, "ملاحظة: تحويل الرسائل الصوتية إلى نص وتحليلها يتطلب تطبيق سطح المكتب المرتبط بواتساب؛ إشعارات أندرويد لا تتيح الوصول إلى ملف الصوت.",
+        11.5f, Ui.GOLD_TEXT, false), lpMatchTop(8));
     content.addView(llm, lpMatchTop(12));
 
     Button save = Ui.primaryButton(this, "حفظ الإعدادات");

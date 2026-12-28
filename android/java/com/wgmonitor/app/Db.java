@@ -22,7 +22,15 @@ public class Db extends SQLiteOpenHelper {
   }
 
   private Db(Context ctx) {
-    super(ctx, "wgm.db", null, 2);
+    super(ctx, "wgm.db", null, 3);
+  }
+
+  @Override
+  public void onOpen(SQLiteDatabase db) {
+    super.onOpen(db);
+    try {
+      cleanupLikelyIndividualChats(db);
+    } catch (Exception ignored) {}
   }
 
   @Override
@@ -61,6 +69,46 @@ public class Db extends SQLiteOpenHelper {
       db.execSQL("DELETE FROM messages");
       db.execSQL("DELETE FROM groups");
     }
+    if (oldVersion < 3) {
+      cleanupLikelyIndividualChats(db);
+    }
+  }
+
+  public static int cleanupLikelyIndividualChats(SQLiteDatabase db) {
+    int removed = 0;
+    Map<String, String> conversations = new LinkedHashMap<String, String>();
+    Cursor c = db.rawQuery(
+        "SELECT m.group_jid, COALESCE(NULLIF((SELECT g.name FROM groups g WHERE g.jid = m.group_jid AND g.name IS NOT NULL AND g.name <> ''), ''), MAX(m.group_name), m.group_jid) "
+            + "FROM messages m GROUP BY m.group_jid",
+        null);
+    try {
+      while (c.moveToNext()) {
+        String jid = c.getString(0);
+        if (jid == null || !jid.startsWith("group:")) continue;
+        conversations.put(jid, c.getString(1));
+      }
+    } finally {
+      c.close();
+    }
+    for (Map.Entry<String, String> e : conversations.entrySet()) {
+      String jid = e.getKey();
+      List<String> senders = new ArrayList<String>();
+      Cursor s = db.rawQuery(
+          "SELECT DISTINCT sender_name FROM messages WHERE group_jid = ? AND sender_name IS NOT NULL AND TRIM(sender_name) <> ''",
+          new String[] { jid });
+      try {
+        while (s.moveToNext()) senders.add(s.getString(0));
+      } finally {
+        s.close();
+      }
+      if (GroupNoticeFilter.isLikelyIndividual(e.getValue(), senders)) {
+        db.delete("messages", "group_jid = ?", new String[] { jid });
+        db.delete("groups", "jid = ?", new String[] { jid });
+        removed++;
+      }
+    }
+    db.execSQL("DELETE FROM groups WHERE jid NOT IN (SELECT DISTINCT group_jid FROM messages)");
+    return removed;
   }
 
   public static class Message {

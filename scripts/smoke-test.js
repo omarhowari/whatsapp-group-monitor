@@ -9,7 +9,7 @@ process.env.WGM_AUTH_DIR = path.join(tmp, 'auth');
 process.env.WGM_REPORTS_DIR = path.join(tmp, 'reports');
 process.env.WGM_CONFIG = path.join(tmp, 'config.json');
 
-const { applyTimezone } = await import('../src/time.js');
+const { applyTimezone, manualWindow, localDateKey } = await import('../src/time.js');
 const { getDb, saveMessage, upsertGroup, closeDb, listGroups, pruneMessagesOutsideGroups } = await import('../src/db.js');
 const { loadConfig } = await import('../src/config.js');
 const { seedSampleData } = await import('./sample-data.js');
@@ -17,6 +17,7 @@ const { generateReport, generateGroupSummary } = await import('../src/reporter.j
 const { evaluateSchedule } = await import('../src/scheduler.js');
 const { extractContent } = await import('../src/whatsapp.js');
 const { normalizeVersion, compareVersions, isNewerVersion, parseRelease, checkForUpdate, DESKTOP_ASSET, ANDROID_ASSET } = await import('../src/updater.js');
+const { resolveTranscription, transcribeAudioBuffer } = await import('../src/transcribe.js');
 
 let passed = 0;
 function check(name, fn) {
@@ -85,6 +86,11 @@ check('اكتُشفت المشاكل الأساسية', () => {
   assert.ok(daily.analysis.problems.every((p) => p.suggestion && p.suggestion.length > 10));
 });
 check('الأسئلة المعلّقة مُلتقطة', () => assert.ok(daily.analysis.openQuestions.length >= 3));
+check('الملخص المحلي يستخرج مقتطفات فعلية من النقاش', () => {
+  assert.ok(daily.analysis.summary.includes('أبرز ما ذُكر في الرسائل'));
+  assert.ok(daily.analysis.summary.includes('الفاتورة'));
+});
+check('النقاط البارزة مستخرجة محلياً', () => assert.ok(daily.analysis.highlights.length >= 3));
 check('الأرقام: 18 رسالة ومرفق واحد و5 مشاركين على الأقل', () => {
   assert.equal(daily.analysis.stats.total, 18);
   assert.equal(daily.analysis.stats.mediaCount, 1);
@@ -134,6 +140,8 @@ check('ملخص المحادثة يرجع ملخصاً وموضوعات لرسا
   assert.ok(gs.analysis.summary.length > 20);
   assert.ok(Array.isArray(gs.analysis.topics) && gs.analysis.topics.length > 0);
   assert.ok(gs.analysis.problems.length > 0);
+  assert.ok(gs.analysis.highlights.length > 0);
+  assert.ok(gs.analysis.summary.includes('أبرز ما ذُكر في الرسائل'));
 });
 const gsEmpty = await generateGroupSummary({ jid: '120363999999999999@g.us', cfg });
 check('ملخص مجموعة بلا رسائل يعيد رسالة واضحة', () => {
@@ -287,6 +295,80 @@ check('استدعاء GitHub API عبر fetch', () => {
   assert.equal(fetchInfo.hasUpdate, true);
   assert.equal(fetchInfo.latest, '1.1.0');
 });
+
+
+console.log('9) التقارير عن فترات سابقة وتفريغ الصوتيات');
+const yWin = manualWindow('yesterday', new Date(2026, 11, 23, 12, 0));
+check('نافذة يوم أمس تغطي اليوم السابق كاملاً', () => {
+  assert.equal(yWin.start, new Date(2026, 11, 22, 0, 0).getTime());
+  assert.equal(yWin.end, new Date(2026, 11, 23, 0, 0).getTime());
+});
+const pastDay = new Date();
+pastDay.setDate(pastDay.getDate() - 2);
+const pastTs = new Date(pastDay.getFullYear(), pastDay.getMonth(), pastDay.getDate(), 14, 0).getTime();
+const pastKey = localDateKey(pastDay);
+upsertGroup('120363000009@g.us', 'فريق المتابعة', pastTs);
+saveMessage({
+  id: 'past-1', groupJid: '120363000009@g.us', groupName: 'فريق المتابعة', senderJid: '9639001@s.whatsapp.net',
+  senderName: 'رامي', text: 'في مشكلة بالتوريد والمواد ناقصة وما في حل', mediaType: null, timestamp: pastTs, fromMe: false
+});
+saveMessage({
+  id: 'past-2', groupJid: '120363000009@g.us', groupName: 'فريق المتابعة', senderJid: '9639002@s.whatsapp.net',
+  senderName: 'هبة', text: 'بدنا توضيح من الإدارة متى ستصل المواد؟', mediaType: null, timestamp: pastTs + 60000, fromMe: false
+});
+saveMessage({
+  id: 'past-3', groupJid: '120363000009@g.us', groupName: 'فريق المتابعة', senderJid: '9639001@s.whatsapp.net',
+  senderName: 'رامي', text: '[رسالة صوتية] تأكدنا من المورد وسيصل الطلب غداً', mediaType: 'audio', timestamp: pastTs + 120000, fromMe: false
+});
+const pastReport = await generateReport({ period: 'custom', scheduled: false, from: pastKey, to: pastKey, groupFilter: 'فريق المتابعة', cfg });
+check('تقرير فترة مخصصة في يوم سابق يشمل رسائل ذلك اليوم فقط', () => {
+  assert.equal(pastReport.messageCount, 3);
+  assert.equal(pastReport.groupCount, 1);
+  assert.equal(pastReport.window.label, pastKey);
+  assert.ok(pastReport.analysis.problems.length > 0);
+  assert.ok(pastReport.markdown.includes('## المشاكل والصعوبات ومقترحات الحلول'));
+  assert.ok(pastReport.markdown.includes('فريق المتابعة'));
+});
+const weekReport = await generateReport({ period: 'last7', scheduled: false, groupFilter: 'فريق المتابعة', cfg });
+check('تقرير آخر 7 أيام قبل اليوم يلتقط الرسائل السابقة', () => assert.equal(weekReport.messageCount, 3));
+const yesterdayReport = await generateReport({ period: 'yesterday', scheduled: false, groupFilter: 'فريق المتابعة', cfg });
+check('تقرير يوم أمس يعيد صفراً إذا لم تكن هناك رسائل بالأمس', () => assert.equal(yesterdayReport.messageCount, 0));
+let customErr = null;
+try { await generateReport({ period: 'custom', scheduled: false, from: '2026-12-10', to: '2026-12-01', cfg }); } catch (e) { customErr = e; }
+check('فترة مخصصة مقلوبة تعطي خطأ واضحاً', () => assert.ok(customErr && customErr.message.includes('تاريخ البداية')));
+
+check('إعدادات التفريغ غير جاهزة بلا مفتاح', () => {
+  const conf = resolveTranscription({ analysis: { llm: { enabled: true, baseUrl: '', apiKey: '', model: '' }, transcription: { enabled: true, model: 'whisper-1' } } });
+  assert.equal(conf.configured, false);
+});
+check('إعدادات التفريغ تستعير مفتاح LLM عند غياب مفتاح خاص', () => {
+  const conf = resolveTranscription({ analysis: { llm: { enabled: true, baseUrl: 'http://x/v1', apiKey: 'k', model: 'm' }, transcription: { enabled: true, model: 'whisper-1' } } });
+  assert.equal(conf.configured, true);
+  assert.equal(conf.baseUrl, 'http://x/v1');
+});
+let transcribeReq = null;
+const transcript = await transcribeAudioBuffer(Buffer.from('ogg-data'), {
+  mimeType: 'audio/ogg',
+  cfg: { analysis: { llm: { baseUrl: 'http://stt/v1', apiKey: 'secret', model: '' }, transcription: { enabled: true, model: 'whisper-1' } } },
+  fetchImpl: async (url, init) => {
+    transcribeReq = { url, init };
+    return { ok: true, json: async () => ({ text: '  مرحبا من الصوت  ' }) };
+  }
+});
+check('تفريغ الصوت يرسل الملف إلى /audio/transcriptions ويعيد النص', () => {
+  assert.equal(transcript, 'مرحبا من الصوت');
+  assert.equal(transcribeReq.url, 'http://stt/v1/audio/transcriptions');
+  assert.equal(transcribeReq.init.headers.Authorization, 'Bearer secret');
+  assert.ok(transcribeReq.init.body instanceof FormData);
+});
+let transcribeFail = null;
+try {
+  await transcribeAudioBuffer(Buffer.from('x'), {
+    cfg: { analysis: { llm: { baseUrl: 'http://stt/v1', apiKey: 'k' }, transcription: { enabled: true, model: 'w' } } },
+    fetchImpl: async () => ({ ok: false, status: 401, text: async () => 'bad key' })
+  });
+} catch (e) { transcribeFail = e; }
+check('فشل خدمة التفريغ يرفع خطأ واضحاً', () => assert.ok(transcribeFail && transcribeFail.message.includes('HTTP 401')));
 
 closeDb();
 fs.rmSync(tmp, { recursive: true, force: true });

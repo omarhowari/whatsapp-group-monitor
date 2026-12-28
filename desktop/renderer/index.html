@@ -137,7 +137,12 @@
             <select id="report-period">
               <option value="daily">يومي — اليوم حتى الآن</option>
               <option value="hourly">كل ساعة — آخر ساعة</option>
+              <option value="yesterday">يوم أمس (يوم كامل)</option>
+              <option value="last7">آخر 7 أيام (قبل اليوم)</option>
+              <option value="last30">آخر 30 يوماً (قبل اليوم)</option>
               <option value="monthly">شهري — هذا الشهر حتى الآن</option>
+              <option value="lastmonth">الشهر الماضي (شهر كامل)</option>
+              <option value="custom">فترة مخصصة (من تاريخ إلى تاريخ)</option>
             </select>
           </label>
           <label>المجموعة
@@ -147,6 +152,14 @@
           </label>
           <button id="btn-generate" class="btn btn-primary">توليد التقرير الآن</button>
           <button id="btn-open-reports-folder" class="btn btn-ghost">فتح مجلد التقارير</button>
+        </div>
+        <div id="report-custom-range" class="form-row" hidden>
+          <label>من تاريخ
+            <input type="date" id="report-from" />
+          </label>
+          <label>إلى تاريخ (شامل اليوم كاملاً)
+            <input type="date" id="report-to" />
+          </label>
         </div>
         <p id="report-status" class="muted small"></p>
       </article>
@@ -236,6 +249,13 @@
             <input type="text" id="llm-model" placeholder="gpt-4o-mini" />
           </label>
         </div>
+        <label class="check-row"><input type="checkbox" id="transcribe-enabled" /> <span>تفريغ الرسائل الصوتية تلقائياً إلى نص وتحليلها</span></label>
+        <div class="form-row">
+          <label>نموذج تفريغ الصوت
+            <input type="text" id="transcribe-model" placeholder="whisper-1" />
+          </label>
+        </div>
+        <p class="muted small">يُستخدم نفس عنوان الخدمة والمفتاح أعلاه عبر مسار <span class="mono">/audio/transcriptions</span> (مثل OpenAI أو Groq أو خادم Whisper محلي). يتطلب ذلك بقاء التطبيق متصلاً بواتساب كجهاز مرتبط. إذا لم يُضبط مفتاح أو فشل التفريغ تبقى الرسالة مسجلة كـ«رسالة صوتية».</p>
       </article>
 
       <article class="card" id="update-card">

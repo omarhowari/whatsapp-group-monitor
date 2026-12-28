@@ -26,7 +26,16 @@ let updateInstallDir = '';
 let updateDownloadPromise = null;
 const chatWindows = new Map();
 
-const PERIOD_LABEL = { hourly: 'كل ساعة', daily: 'يومي', monthly: 'شهري' };
+const PERIOD_LABEL = {
+  hourly: 'كل ساعة',
+  daily: 'يومي',
+  monthly: 'شهري',
+  yesterday: 'يوم أمس',
+  last7: 'آخر 7 أيام',
+  last30: 'آخر 30 يوماً',
+  lastmonth: 'الشهر الماضي',
+  custom: 'فترة مخصصة'
+};
 
 function broadcast(payload) {
   for (const w of BrowserWindow.getAllWindows()) {
@@ -313,6 +322,8 @@ function sanitizeConfig(incoming, current) {
   }
   const llmIn = inc.analysis?.llm || {};
   const llmCur = current.analysis.llm || {};
+  const trIn = inc.analysis?.transcription || {};
+  const trCur = current.analysis.transcription || {};
   return {
     timezone: String(inc.timezone || current.timezone || 'Asia/Damascus').trim() || 'Asia/Damascus',
     phone: String(inc.phone ?? current.phone ?? '').replace(/[^\d]/g, ''),
@@ -330,6 +341,12 @@ function sanitizeConfig(incoming, current) {
         baseUrl: String(llmIn.baseUrl ?? llmCur.baseUrl ?? '').trim(),
         apiKey: String(llmIn.apiKey ?? llmCur.apiKey ?? '').trim(),
         model: String(llmIn.model ?? llmCur.model ?? '').trim()
+      },
+      transcription: {
+        enabled: trIn.enabled !== undefined ? !!trIn.enabled : trCur.enabled !== false,
+        baseUrl: String(trIn.baseUrl ?? trCur.baseUrl ?? '').trim(),
+        apiKey: String(trIn.apiKey ?? trCur.apiKey ?? '').trim(),
+        model: String(trIn.model ?? trCur.model ?? 'whisper-1').trim() || 'whisper-1'
       }
     }
   };
@@ -411,12 +428,15 @@ function registerIpc() {
   });
 
   ipcMain.handle('report:generate', async (_e, opts) => {
-    const period = ['hourly', 'daily', 'monthly'].includes(opts?.period) ? opts.period : 'daily';
+    const allowed = ['hourly', 'daily', 'monthly', 'yesterday', 'last7', 'last30', 'lastmonth', 'custom'];
+    const period = allowed.includes(opts?.period) ? opts.period : 'daily';
     const groupFilter = opts?.groupFilter ? String(opts.groupFilter) : null;
     const result = await mods.reporter.generateReport({
       period,
       scheduled: false,
       groupFilter,
+      from: opts?.from || null,
+      to: opts?.to || null,
       cfg: mods.config.loadConfig()
     });
     broadcast({ type: 'reports-updated' });

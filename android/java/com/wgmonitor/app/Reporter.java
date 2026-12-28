@@ -187,8 +187,13 @@ public final class Reporter {
   }
 
   public static ReportResult generate(Context ctx, String period, boolean scheduled, String groupFilter) throws Exception {
-    if (!"hourly".equals(period) && !"daily".equals(period) && !"monthly".equals(period)) {
-      throw new IllegalArgumentException("فترة غير صالحة: " + period + " (المسموح: hourly, daily, monthly)");
+    boolean scheduledPeriod = "hourly".equals(period) || "daily".equals(period) || "monthly".equals(period);
+    boolean manualPast = "yesterday".equals(period) || "last7".equals(period) || "last30".equals(period) || "lastmonth".equals(period);
+    if (!scheduledPeriod && !manualPast) {
+      throw new IllegalArgumentException("فترة غير صالحة: " + period + " (المسموح: hourly, daily, monthly, yesterday, last7, last30, lastmonth)");
+    }
+    if (scheduled && !scheduledPeriod) {
+      throw new IllegalArgumentException("الفترات السابقة متاحة للتقارير اليدوية فقط");
     }
     Context app = ctx.getApplicationContext();
     Db db = Db.get(app);
@@ -246,7 +251,8 @@ public final class Reporter {
         llmError = e.getMessage() != null ? e.getMessage() : e.toString();
       }
       if (llmResult != null) {
-        analysis = llmResult;
+        Analyzer.Result local = Analyzer.heuristic(messages, window.label, groupNames);
+        analysis = mergeWithHeuristic(llmResult, local);
         analysis.stats = Analyzer.computeStats(messages, groupNames);
       } else {
         analysis = Analyzer.heuristic(messages, window.label, groupNames);
@@ -308,6 +314,8 @@ public final class Reporter {
       llmError = e.getMessage() != null ? e.getMessage() : e.toString();
     }
     if (llmResult != null) {
+      Analyzer.Result local = Analyzer.heuristic(messages, label, groupNames);
+      llmResult = mergeWithHeuristic(llmResult, local);
       llmResult.stats = Analyzer.computeStats(messages, groupNames);
       if (llmResult.topics == null || llmResult.topics.isEmpty()) llmResult.topics = Analyzer.extractTopics(messages, 6);
       return llmResult;
@@ -315,6 +323,15 @@ public final class Reporter {
     Analyzer.Result res = Analyzer.heuristic(messages, label, groupNames);
     res.llmError = llmError;
     return res;
+  }
+
+  private static Analyzer.Result mergeWithHeuristic(Analyzer.Result llm, Analyzer.Result local) {
+    if (llm.problems == null || llm.problems.isEmpty()) llm.problems = local.problems;
+    if (llm.openQuestions == null || llm.openQuestions.isEmpty()) llm.openQuestions = local.openQuestions;
+    if (llm.highlights == null || llm.highlights.isEmpty()) llm.highlights = local.highlights;
+    if (llm.topics == null || llm.topics.isEmpty()) llm.topics = local.topics;
+    if (llm.summary == null || llm.summary.trim().length() < 20) llm.summary = local.summary;
+    return llm;
   }
 
   public static void checkDue(Context ctx) {

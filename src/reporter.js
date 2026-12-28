@@ -116,11 +116,16 @@ function renderMarkdown({ period, analysis, window, groupCount, groupFilter }) {
   return lines.join('\n');
 }
 
-export async function generateReport({ period = 'daily', scheduled = false, groupFilter = null, cfg = loadConfig() }) {
-  if (!PERIOD_NAMES[period]) throw new Error(`فترة غير صالحة: ${period} (المسموح: hourly, daily, monthly)`);
+export async function generateReport({ period = 'daily', scheduled = false, groupFilter = null, from = null, to = null, cfg = loadConfig() }) {
+  if (!PERIOD_NAMES[period]) {
+    throw new Error(`فترة غير صالحة: ${period} (المسموح: hourly, daily, monthly, yesterday, last7, last30, lastmonth, custom)`);
+  }
+  if (scheduled && !['hourly', 'daily', 'monthly'].includes(period)) {
+    throw new Error('الفترات السابقة متاحة للتقارير اليدوية فقط');
+  }
   ensureDirs();
 
-  const window = scheduled ? scheduledWindow(period) : manualWindow(period);
+  const window = scheduled ? scheduledWindow(period) : manualWindow(period, new Date(), { from, to });
   const { matched, totalGroups } = resolveGroups(cfg, groupFilter);
   const jids = matched.map((g) => g.jid);
   const groupNames = new Map(listGroups().map((g) => [g.jid, g.name || g.jid]));

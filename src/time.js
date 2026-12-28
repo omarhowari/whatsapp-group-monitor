@@ -3,8 +3,24 @@ const HOUR_MS = 3600_000;
 export const PERIOD_NAMES = {
   hourly: 'كل ساعة',
   daily: 'يومي',
-  monthly: 'شهري'
+  monthly: 'شهري',
+  yesterday: 'يوم أمس',
+  last7: 'آخر 7 أيام',
+  last30: 'آخر 30 يوماً',
+  lastmonth: 'الشهر الماضي',
+  custom: 'فترة مخصصة'
 };
+
+function parseDateBoundary(value, endOfDay = false) {
+  const s = String(value || '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (Number.isNaN(d.getTime())) return null;
+  if (endOfDay) d.setDate(d.getDate() + 1);
+  else d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
 
 export function applyTimezone(tz) {
   if (tz) process.env.TZ = tz;
@@ -58,7 +74,7 @@ export function scheduledWindow(period, now = new Date()) {
   throw new Error(`فترة غير معروفة: ${period}`);
 }
 
-export function manualWindow(period, now = new Date()) {
+export function manualWindow(period, now = new Date(), opts = {}) {
   if (period === 'hourly') {
     return { start: now.getTime() - HOUR_MS, end: now.getTime(), label: 'آخر ساعة' };
   }
@@ -67,6 +83,32 @@ export function manualWindow(period, now = new Date()) {
   }
   if (period === 'monthly') {
     return { start: startOfMonth(now).getTime(), end: now.getTime(), label: 'هذا الشهر حتى الآن' };
+  }
+  if (period === 'yesterday') {
+    const end = startOfDay(now);
+    return { start: addDays(end, -1).getTime(), end: end.getTime(), label: 'يوم أمس' };
+  }
+  if (period === 'last7' || period === 'last30') {
+    const days = period === 'last7' ? 7 : 30;
+    const end = startOfDay(now);
+    return {
+      start: addDays(end, -days).getTime(),
+      end: end.getTime(),
+      label: period === 'last7' ? 'آخر 7 أيام قبل اليوم' : 'آخر 30 يوماً قبل اليوم'
+    };
+  }
+  if (period === 'lastmonth') {
+    const end = startOfMonth(now);
+    return { start: addMonths(end, -1).getTime(), end: end.getTime(), label: 'الشهر الماضي' };
+  }
+  if (period === 'custom') {
+    const start = parseDateBoundary(opts.from, false);
+    const end = parseDateBoundary(opts.to, true);
+    if (start == null || end == null) throw new Error('يرجى تحديد تاريخ البداية والنهاية بصيغة صحيحة (YYYY-MM-DD)');
+    if (start >= end) throw new Error('تاريخ البداية يجب أن يكون قبل تاريخ النهاية أو مساوياً له');
+    const fromLabel = String(opts.from).trim();
+    const toLabel = String(opts.to).trim();
+    return { start, end, label: fromLabel === toLabel ? fromLabel : `من ${fromLabel} إلى ${toLabel}` };
   }
   throw new Error(`فترة غير معروفة: ${period}`);
 }

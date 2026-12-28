@@ -8,7 +8,16 @@ const ui = {
   updateDismissed: false
 };
 
-const PERIOD_LABEL = { hourly: 'كل ساعة', daily: 'يومي', monthly: 'شهري' };
+const PERIOD_LABEL = {
+  hourly: 'كل ساعة',
+  daily: 'يومي',
+  monthly: 'شهري',
+  yesterday: 'يوم أمس',
+  last7: 'آخر 7 أيام',
+  last30: 'آخر 30 يوماً',
+  lastmonth: 'الشهر الماضي',
+  custom: 'فترة مخصصة'
+};
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -427,6 +436,10 @@ function populateSettings() {
   $('llm-key').value = llm.apiKey || '';
   $('llm-model').value = llm.model || '';
 
+  const tr = cfg.analysis?.transcription || {};
+  $('transcribe-enabled').checked = tr.enabled !== false;
+  $('transcribe-model').value = tr.model || 'whisper-1';
+
   ui.settingsLoaded = true;
 }
 
@@ -479,14 +492,36 @@ async function loadReport(id) {
   $('report-view').scrollIntoView({ block: 'nearest' });
 }
 
+function syncReportRange() {
+  const custom = $('report-period').value === 'custom';
+  $('report-custom-range').hidden = !custom;
+  if (custom && !$('report-from').value) {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    const pad = (n) => String(n).padStart(2, '0');
+    const val = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    $('report-from').value = val;
+    $('report-to').value = val;
+  }
+}
+
 async function onGenerate() {
   const btn = $('btn-generate');
+  const period = $('report-period').value;
+  const from = $('report-from').value;
+  const to = $('report-to').value;
+  if (period === 'custom' && (!from || !to)) {
+    $('report-status').textContent = 'يرجى تحديد تاريخ البداية وتاريخ النهاية أولاً.';
+    return;
+  }
   btn.disabled = true;
   $('report-status').textContent = 'جارٍ تحليل الرسائل وتوليد التقرير…';
   try {
     const res = await window.wgm.generateReport({
-      period: $('report-period').value,
-      groupFilter: $('report-group').value || null
+      period,
+      groupFilter: $('report-group').value || null,
+      from: period === 'custom' ? from : null,
+      to: period === 'custom' ? to : null
     });
     $('report-status').textContent = `تم توليد التقرير: ${fmtNumber(res.messageCount)} رسالة من ${fmtNumber(res.groupCount)} مجموعة.`;
     await refresh();
@@ -526,6 +561,10 @@ async function onSaveSettings() {
           baseUrl: $('llm-base').value,
           apiKey: $('llm-key').value,
           model: $('llm-model').value
+        },
+        transcription: {
+          enabled: $('transcribe-enabled').checked,
+          model: $('transcribe-model').value || 'whisper-1'
         }
       }
     };
@@ -553,6 +592,7 @@ function bindEvents() {
   });
 
   $('btn-generate').addEventListener('click', onGenerate);
+  $('report-period').addEventListener('change', syncReportRange);
   $('btn-save-settings').addEventListener('click', onSaveSettings);
   $('btn-open-reports-folder').addEventListener('click', () => window.wgm.openReportsFolder());
   $('btn-open-data-folder').addEventListener('click', () => window.wgm.openDataFolder());

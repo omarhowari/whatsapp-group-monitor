@@ -21,14 +21,15 @@ function printHelp() {
 
 الاستخدام:
   node src/index.js [start]                 تشغيل المراقب (ربط واتساب + حفظ الرسائل + التقارير المجدولة)
-  node src/index.js report [الفترة] [--group "اسم"]   توليد تقرير فوري وحفظه
+  node src/index.js report [الفترة] [--group "اسم"] [--from YYYY-MM-DD --to YYYY-MM-DD]   توليد تقرير فوري وحفظه
       الفترات: hourly (آخر ساعة) | daily (اليوم حتى الآن) | monthly (هذا الشهر حتى الآن)
+               yesterday (يوم أمس) | last7 (آخر 7 أيام قبل اليوم) | last30 (آخر 30 يوماً قبل اليوم) | lastmonth (الشهر الماضي) | custom (فترة مخصصة مع --from و--to)
   node src/index.js groups                  عرض المجموعات المحفوظة وعدد رسائلها
   node src/index.js --help
 
 الإعدادات:
   config.json   المنطقة الزمنية، المجموعات المشمولة/المستثناة، مواعيد التقارير، إعدادات الذكاء الاصطناعي
-  .env          متغيرات اختيارية: WHATSAPP_PHONE، LLM_BASE_URL، LLM_API_KEY، LLM_MODEL، WGM_VERBOSE`);
+  .env          متغيرات اختيارية: WHATSAPP_PHONE، LLM_BASE_URL، LLM_API_KEY، LLM_MODEL، TRANSCRIBE_BASE_URL، TRANSCRIBE_API_KEY، TRANSCRIBE_MODEL، WGM_VERBOSE`);
 }
 
 async function main() {
@@ -46,9 +47,15 @@ async function main() {
     const groupIdx = args.indexOf('--group');
     const groupEq = args.find((a) => a.startsWith('--group='));
     const groupFilter = groupIdx !== -1 ? args[groupIdx + 1] : groupEq ? groupEq.slice('--group='.length) : null;
+    const fromEq = args.find((a) => a.startsWith('--from='));
+    const toEq = args.find((a) => a.startsWith('--to='));
+    const fromIdx = args.indexOf('--from');
+    const toIdx = args.indexOf('--to');
+    const from = fromEq ? fromEq.slice('--from='.length) : fromIdx !== -1 ? args[fromIdx + 1] : null;
+    const to = toEq ? toEq.slice('--to='.length) : toIdx !== -1 ? args[toIdx + 1] : null;
 
     const { generateReport } = await import('./reporter.js');
-    const result = await generateReport({ period, scheduled: false, groupFilter: groupFilter || null, cfg });
+    const result = await generateReport({ period, scheduled: false, groupFilter: groupFilter || null, from, to, cfg });
     console.log(result.markdown);
     console.log(`\nتم حفظ التقرير في: ${result.filePath}`);
     closeDb();

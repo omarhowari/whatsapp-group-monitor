@@ -26,6 +26,11 @@ public final class SchedulePlanner {
     if ("hourly".equals(period)) return "كل ساعة";
     if ("daily".equals(period)) return "يومي";
     if ("monthly".equals(period)) return "شهري";
+    if ("yesterday".equals(period)) return "يوم أمس";
+    if ("last7".equals(period)) return "آخر 7 أيام";
+    if ("last30".equals(period)) return "آخر 30 يوماً";
+    if ("lastmonth".equals(period)) return "الشهر الماضي";
+    if ("custom".equals(period)) return "فترة مخصصة";
     return period == null ? "" : period;
   }
 
@@ -137,6 +142,31 @@ public final class SchedulePlanner {
       w.start = startOfMonth(now).getTimeInMillis();
       w.end = now.getTimeInMillis();
       w.label = "هذا الشهر حتى الآن";
+      return w;
+    }
+    if ("yesterday".equals(period)) {
+      Calendar end = startOfDay(now);
+      w.end = end.getTimeInMillis();
+      end.add(Calendar.DAY_OF_MONTH, -1);
+      w.start = end.getTimeInMillis();
+      w.label = "يوم أمس";
+      return w;
+    }
+    if ("last7".equals(period) || "last30".equals(period)) {
+      int days = "last7".equals(period) ? 7 : 30;
+      Calendar end = startOfDay(now);
+      w.end = end.getTimeInMillis();
+      end.add(Calendar.DAY_OF_MONTH, -days);
+      w.start = end.getTimeInMillis();
+      w.label = "last7".equals(period) ? "آخر 7 أيام قبل اليوم" : "آخر 30 يوماً قبل اليوم";
+      return w;
+    }
+    if ("lastmonth".equals(period)) {
+      Calendar end = startOfMonth(now);
+      w.end = end.getTimeInMillis();
+      end.add(Calendar.MONTH, -1);
+      w.start = end.getTimeInMillis();
+      w.label = "الشهر الماضي";
       return w;
     }
     throw new IllegalArgumentException("فترة غير معروفة: " + period);

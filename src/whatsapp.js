@@ -3,7 +3,8 @@ import {
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
   DisconnectReason,
-  Browsers
+  Browsers,
+  downloadMediaMessage
 } from '@whiskeysockets/baileys';
 import fs from 'node:fs';
 import pino from 'pino';
@@ -11,6 +12,7 @@ import qrcode from 'qrcode-terminal';
 import { AUTH_DIR, ensureDirs } from './paths.js';
 import { loadConfig } from './config.js';
 import { getGroupNameMap, pruneMessagesOutsideGroups, saveMessage, upsertGroup } from './db.js';
+import { resolveTranscription, transcribeAudioBuffer } from './transcribe.js';
 
 let reconnectTimer = null;
 let refreshTimer = null;
@@ -173,8 +175,23 @@ async function storeWAMessage(sock, msg, { historical = false } = {}) {
   if (!jid || !jid.endsWith('@g.us')) return false;
   if (!msg.message || !msg.key?.id) return false;
 
-  const { text, mediaType } = extractContent(msg.message);
+  let { text, mediaType } = extractContent(msg.message);
   if (!text) return false;
+
+  if (mediaType === 'audio' && !historical) {
+    const cfg = loadConfig();
+    if (resolveTranscription(cfg).configured) {
+      try {
+        const inner = unwrapMessage(msg.message);
+        const mime = inner?.audioMessage?.mimetype || 'audio/ogg';
+        const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'silent' }) });
+        const transcript = await transcribeAudioBuffer(buffer, { mimeType: mime, cfg });
+        if (transcript) text = `[رسالة صوتية] ${transcript}`;
+      } catch (err) {
+        if (process.env.WGM_VERBOSE) console.warn('[واتساب] تعذر تفريغ رسالة صوتية:', err?.message || err);
+      }
+    }
+  }
 
   const rawTs = Number(msg.messageTimestamp) || Math.floor(Date.now() / 1000);
   const timestamp = rawTs < 1e12 ? rawTs * 1000 : rawTs;

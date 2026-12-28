@@ -32,13 +32,18 @@ public class WaNotifyListener extends NotificationListenerService {
       final Bundle extras = n.extras;
       if (extras == null) return;
 
+      boolean hasGroupFlag = extras.containsKey("android.isGroupConversation");
+      boolean isGroupFlag = hasGroupFlag && extras.getBoolean("android.isGroupConversation", false);
+      if (hasGroupFlag && !isGroupFlag) return;
+
       CharSequence convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE);
+      final String convTitleStr = trimToNull(convTitle != null ? convTitle.toString() : null);
       CharSequence titleExtra = extras.getCharSequence(Notification.EXTRA_TITLE);
-      final String group = trimToNull(convTitle != null && convTitle.length() > 0 ? convTitle.toString()
-          : (titleExtra != null ? titleExtra.toString() : null));
+      final String titleExtraStr = trimToNull(titleExtra != null ? titleExtra.toString() : null);
+      final String group = convTitleStr != null ? convTitleStr : titleExtraStr;
       if (group == null) return;
 
-      final List<String[]> parsed = extractMessages(extras, group);
+      final List<String[]> parsed = extractMessages(extras, group, !isGroupFlag);
       if (parsed.isEmpty()) return;
 
       long postTime = sbn.getPostTime();
@@ -78,6 +83,7 @@ public class WaNotifyListener extends NotificationListenerService {
     m.groupName = group;
     m.senderName = sender;
     m.text = text;
+    m.mediaType = GroupNoticeFilter.detectMediaType(text);
     m.timestamp = ts;
     m.fromMe = false;
     return m;
@@ -109,9 +115,9 @@ public class WaNotifyListener extends NotificationListenerService {
     return t.isEmpty() ? null : t;
   }
 
-  private static List<String[]> extractMessages(Bundle extras, String title) {
+  private static List<String[]> extractMessages(Bundle extras, String title, boolean strict) {
     List<String[]> style = extractMessagingStyle(extras);
-    if (!style.isEmpty()) return filterGroupMessages(style, title);
+    if (!style.isEmpty()) return filterGroupMessages(style, title, strict);
     List<String> lines = new ArrayList<String>();
     CharSequence big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
     if (big != null && big.toString().trim().length() > 0) {
@@ -131,7 +137,7 @@ public class WaNotifyListener extends NotificationListenerService {
         out = parseLines(alt);
       }
     }
-    return filterGroupMessages(out, title);
+    return filterGroupMessages(out, title, strict);
   }
 
   @SuppressWarnings("deprecation")
@@ -171,23 +177,8 @@ public class WaNotifyListener extends NotificationListenerService {
     return out;
   }
 
-  static List<String[]> filterGroupMessages(List<String[]> items, String title) {
-    List<String[]> out = new ArrayList<String[]>();
-    String t = norm(title);
-    for (String[] pair : items) {
-      if (pair == null || pair.length < 2) continue;
-      String sender = norm(pair[0]);
-      if (sender.isEmpty()) continue;
-      if (sender.equals(t)) continue;
-      if (sender.equals("أنت") || sender.equalsIgnoreCase("you")) continue;
-      out.add(pair);
-    }
-    return out;
-  }
-
-  private static String norm(String s) {
-    if (s == null) return "";
-    return s.replace('‏', ' ').replace('‎', ' ').trim().replaceAll(" +", " ");
+  static List<String[]> filterGroupMessages(List<String[]> items, String title, boolean strict) {
+    return GroupNoticeFilter.filterGroupMessages(items, title, strict);
   }
 
   private static void addLines(List<String> out, String block) {
@@ -199,45 +190,11 @@ public class WaNotifyListener extends NotificationListenerService {
   }
 
   static List<String[]> parseLines(List<String> lines) {
-    List<String[]> out = new ArrayList<String[]>();
-    String sender = null;
-    StringBuilder body = new StringBuilder();
-    for (String line : lines) {
-      String[] pair = splitPrefix(line);
-      if (pair != null) {
-        if (sender != null && body.length() > 0) out.add(new String[] { sender, body.toString().trim() });
-        sender = pair[0];
-        body = new StringBuilder(pair[1]);
-      } else if (sender != null) {
-        if (body.length() > 0) body.append('\n');
-        body.append(line);
-      }
-    }
-    if (sender != null) {
-      String b = body.toString().trim();
-      if (b.isEmpty()) b = "📎 مرفق";
-      out.add(new String[] { sender, b });
-    }
-    return out;
+    return GroupNoticeFilter.parseLines(lines);
   }
 
   static String[] splitPrefix(String line) {
-    if (line == null) return null;
-    String s = line.trim();
-    if (s.isEmpty()) return null;
-    int colon = -1;
-    for (int i = 0; i < s.length(); i++) {
-      char c = s.charAt(i);
-      if (c == ':' || c == '：') {
-        colon = i;
-        break;
-      }
-    }
-    if (colon <= 0 || colon > 40) return null;
-    String sender = s.substring(0, colon).trim();
-    String body = s.substring(colon + 1).trim();
-    if (sender.isEmpty()) return null;
-    return new String[] { sender, body };
+    return GroupNoticeFilter.splitPrefix(line);
   }
 
   private static String sha1(String s) {

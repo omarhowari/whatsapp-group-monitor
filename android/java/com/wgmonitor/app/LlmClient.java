@@ -23,13 +23,14 @@ public final class LlmClient {
 
   private static final String SYSTEM_PROMPT = "أنت محلل محترف لمحادثات مجموعات واتساب. ستتلقى قائمة رسائل خلال فترة زمنية محددة.\n"
       + "مهمتك:\n"
-      + "1) تلخيص ما دار في المجموعة في 2-4 جمل بالعربية.\n"
-      + "2) استخراج المشاكل والصعوبات الحقيقية التي طُرحت (وليس كل رسالة سلبية)، مع اقتراح عملي مختصر لحل كل مشكلة.\n"
+      + "1) تلخيص ما دار في المجموعة في 2-4 جمل بالعربية، بحيث يفهم القارئ مضمون النقاش والمواضيع المطروحة والقرارات.\n"
+      + "2) استخراج المشاكل والصعوبات الحقيقية التي طُرحت (وليس كل رسالة سلبية)، حتى لو كانت مكتوبة باللهجة العامية أو بشكل غير مباشر، مع اقتراح عملي مختصر لحل كل مشكلة.\n"
       + "3) رصد الأسئلة أو الطلبات التي لم تُحسم.\n"
       + "4) إبراز أبرز الأحداث أو القرارات.\n"
+      + "ملاحظة: الرسائل الصوتية المفرغة تظهر بصيغة \"[رسالة صوتية] النص\"، اعتبرها رسائل عادية وفهم محتواها.\n"
       + "أعد الإجابة بصيغة JSON فقط بهذا الشكل:\n"
-      + "{\"summary\":\"...\",\"topics\":[\"...\"],\"problems\":[{\"title\":\"...\",\"details\":\"...\",\"suggestion\":\"...\"}],\"open_questions\":[\"...\"],\"highlights\":[\"...\"]}\n"
-      + "لا تختلق معلومات غير موجودة في الرسائل. اكتب كل النصوص بالعربية الفصحى المبسطة. إن لم توجد مشاكل فأعد مصفوفة فارغة.";
+      + "{\"summary\":\"...\",\"topics\":[\"...\"],\"problems\":[{\"title\":\"...\",\"details\":\"...\",\"suggestion\":\"...\",\"quotes\":[\"...\"]}],\"open_questions\":[\"...\"],\"highlights\":[\"...\"]}\n"
+      + "لا تختلق معلومات غير موجودة في الرسائل. اكتب كل النصوص بالعربية الفصحى المبسطة. إن لم توجد مشاكل حقيقية فأعد مصفوفة فارغة.";
 
   public static Analyzer.Result analyze(
       List<Analyzer.Msg> messages,
@@ -41,7 +42,11 @@ public final class LlmClient {
       String baseUrl,
       String apiKey,
       String model) throws Exception {
-    if (!enabled || apiKey == null || apiKey.trim().isEmpty() || model == null || model.trim().isEmpty()) return null;
+    String base = (baseUrl == null || baseUrl.trim().isEmpty()) ? "https://api.openai.com/v1" : baseUrl.trim();
+    while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+    String key = apiKey == null ? "" : apiKey.trim();
+    boolean local = base.matches("(?i)^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:.*|/.*)?$");
+    if (!enabled || model == null || model.trim().isEmpty() || (key.isEmpty() && !local)) return null;
 
     int maxMessages = 400;
     int maxChars = 24000;
@@ -82,17 +87,6 @@ public final class LlmClient {
     for (String line : lines) user.append(line).append("\n");
     user.append("--- نهاية الرسائل ---");
 
-    String base = (baseUrl == null || baseUrl.trim().isEmpty()) ? "https://api.openai.com/v1" : baseUrl.trim();
-    while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
-    URL url = new URL(base + "/chat/completions");
-    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-    conn.setRequestMethod("POST");
-    conn.setConnectTimeout(20000);
-    conn.setReadTimeout(90000);
-    conn.setDoOutput(true);
-    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-    conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-
     JSONObject body = new JSONObject();
     body.put("model", model.trim());
     body.put("temperature", 0.2);
@@ -110,29 +104,41 @@ public final class LlmClient {
     msgArr.put(usr);
     body.put("messages", msgArr);
 
-    byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-    OutputStream os = conn.getOutputStream();
-    try {
-      os.write(payload);
-    } finally {
-      os.close();
+    HttpResult resp = postJson(base, key, body);
+    if ((resp.code == 400 || resp.code == 422) && body.has("response_format")) {
+      body.remove("response_format");
+      resp = postJson(base, key, body);
+    }
+    if (resp.code < 200 || resp.code >= 300) {
+      String response = resp.body;
+      throw new IOException("HTTP " + resp.code + " " + (response.length() > 200 ? response.substring(0, 200) : response));
     }
 
-    int code = conn.getResponseCode();
-    InputStream stream = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-    String response = readAll(stream);
-    if (code < 200 || code >= 300) {
-      throw new IOException("HTTP " + code + " " + (response.length() > 200 ? response.substring(0, 200) : response));
-    }
-
-    JSONObject data = new JSONObject(response);
+    JSONObject data = new JSONObject(resp.body);
     JSONArray choices = data.optJSONArray("choices");
     String content = "";
     if (choices != null && choices.length() > 0) {
       JSONObject first = choices.optJSONObject(0);
       if (first != null) {
         JSONObject message = first.optJSONObject("message");
-        if (message != null) content = message.optString("content", "");
+        if (message != null) {
+          Object rawContent = message.opt("content");
+          if (rawContent instanceof JSONArray) {
+            StringBuilder sb = new StringBuilder();
+            JSONArray parts = (JSONArray) rawContent;
+            for (int i = 0; i < parts.length(); i++) {
+              Object part = parts.opt(i);
+              if (part instanceof JSONObject) {
+                sb.append(((JSONObject) part).optString("text", ""));
+              } else if (part != null && part != JSONObject.NULL) {
+                sb.append(String.valueOf(part));
+              }
+            }
+            content = sb.toString();
+          } else {
+            content = message.optString("content", "");
+          }
+        }
       }
     }
     JSONObject parsed = parseJsonLoose(content);
@@ -160,6 +166,35 @@ public final class LlmClient {
     result.openQuestions = asStringList(parsed.optJSONArray("open_questions"));
     result.highlights = asStringList(parsed.optJSONArray("highlights"));
     return result;
+  }
+
+  private static class HttpResult {
+    int code;
+    String body;
+  }
+
+  private static HttpResult postJson(String base, String apiKey, JSONObject body) throws Exception {
+    URL url = new URL(base + "/chat/completions");
+    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+    conn.setRequestMethod("POST");
+    conn.setConnectTimeout(20000);
+    conn.setReadTimeout(90000);
+    conn.setDoOutput(true);
+    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+    if (apiKey != null && !apiKey.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+    byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+    OutputStream os = conn.getOutputStream();
+    try {
+      os.write(payload);
+    } finally {
+      os.close();
+    }
+    int code = conn.getResponseCode();
+    InputStream stream = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+    HttpResult res = new HttpResult();
+    res.code = code;
+    res.body = readAll(stream);
+    return res;
   }
 
   private static JSONObject parseJsonLoose(String raw) throws Exception {
